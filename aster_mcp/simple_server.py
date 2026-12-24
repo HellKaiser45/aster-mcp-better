@@ -4,14 +4,29 @@ Simplified Aster MCP server
 Registers tools via FastMCP; all tool parameters are declared explicitly (no **kwargs) for compatibility.
 """
 
+import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 from fastmcp import FastMCP
 
+from . import __version__
 from .config import ConfigManager
 from .tools import AsterMCPTools
 
 logger = logging.getLogger(__name__)
+
+
+def _count_registered_tools(mcp: FastMCP) -> int:
+    """Number of tools registered on the FastMCP instance (same set as tools/list)."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return len(asyncio.run(mcp.list_tools()))
+    # Called from within an event loop: FastMCP.list_tools is async, so run it
+    # on its own loop in a worker thread.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(mcp.list_tools())).result()
 
 
 class SimpleAsterMCPServer:
@@ -346,11 +361,11 @@ class SimpleAsterMCPServer:
             accounts = self.config_manager.list_accounts()
             return {
                 "server_name": "aster-mcp",
-                "version": "0.1.0",
+                "version": __version__,
                 "configured_accounts": len(accounts),
                 "accounts": list(accounts.keys()) if accounts else [],
                 "supported_markets": ["futures", "spot"],
-                "total_tools": 44,
+                "total_tools": _count_registered_tools(self.mcp),
             }
 
     def run(self, transport: str = "stdio") -> None:

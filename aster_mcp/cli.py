@@ -15,6 +15,7 @@ from typing import Optional
 
 import click
 
+import aster_mcp
 from . import __version__
 from .config import ConfigManager
 from .simple_server import SimpleAsterMCPServer
@@ -260,6 +261,8 @@ def test(account_id: str) -> None:
 
 
 def _test_connection(account_id: str) -> None:
+    click.echo(f"Build: aster-mcp {__version__}")
+    click.echo(f"Module path: {Path(aster_mcp.__file__).resolve().parent}")
     try:
         cm = ConfigManager()
         acc = cm.get_account(account_id)

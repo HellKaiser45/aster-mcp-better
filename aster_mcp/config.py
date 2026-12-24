@@ -11,6 +11,8 @@ from typing import Dict, Any, Optional
 from pathlib import Path
 from cryptography.fernet import Fernet
 
+from . import __version__
+
 logger = logging.getLogger(__name__)
 
 
@@ -40,7 +42,7 @@ class ConfigManager:
         default = {
             "accounts": {},
             "server": {"port": 9002, "host": "127.0.0.1", "log_level": "INFO"},
-            "mcp": {"server_name": "aster-mcp", "version": "0.1.0"},
+            "mcp": {"server_name": "aster-mcp", "version": __version__},
         }
         if not self.config_file.exists():
             self._save_config(default)

@@ -13,6 +13,8 @@ import time
 import requests
 from typing import Any, Dict, List, Optional
 
+from . import __version__
+
 # EIP-712 signature dependency, optional install
 try:
     from eth_account.messages import encode_typed_data
@@ -64,7 +66,7 @@ class AsterClientV3:
         self.session = requests.Session()
         self.session.headers.update({
             "Content-Type": "application/x-www-form-urlencoded",
-            "User-Agent": "aster-mcp/0.1.0",
+            "User-Agent": f"aster-mcp/{__version__}",
         })
         self._last_nonce_ms = 0
         self._nonce_seq = 0
