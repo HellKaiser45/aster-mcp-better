@@ -269,10 +269,18 @@ def _test_connection(account_id: str) -> None:
         else:
             c = AsterClient(acc["api_key"], acc["api_secret"], base)
         t = c.get_server_time()
-        click.echo("✓ Connection successful")
+        click.echo("✓ Public endpoint reachable")
         click.echo(f"  Server time: {t}")
     except Exception as e:
-        click.echo(f"✗ Connection failed: {e}", err=True)
+        click.echo(f"✗ Public endpoint unreachable: {e}", err=True)
+        sys.exit(1)
+    try:
+        info = c.get_account_info()
+        n = len(info) if hasattr(info, "__len__") else 0
+        click.echo("✓ Signed request accepted")
+        click.echo(f"  Account payload: {n} fields")
+    except Exception as e:
+        click.echo(f"✗ Signed request failed: {e}", err=True)
         sys.exit(1)
 
 
