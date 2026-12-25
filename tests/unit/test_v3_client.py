@@ -28,12 +28,14 @@ class _FakeSession:
         self.captured = []
         self.response = response or _FakeResponse()
 
-    def get(self, url, params=None, timeout=None, **kwargs):
-        self.captured.append(("GET", url, params))
+    def get(self, url, params=None, timeout=None, headers=None, **kwargs):
+        self.captured.append(("GET", url, params, headers))
         return self.response
 
-    def request(self, method, url, data=None, timeout=None, **kwargs):
-        self.captured.append((method, url, data))
+    def request(
+        self, method, url, data=None, timeout=None, headers=None, **kwargs
+    ):
+        self.captured.append((method, url, data, headers))
         return self.response
 
 
@@ -68,50 +70,80 @@ def _param_values(signed_string):
     return dict(urllib.parse.parse_qsl(encoded))
 
 
-def test_signed_get_transmits_exact_signed_string():
+def test_session_has_no_content_type_header():
+    client = AsterClientV3(
+        user=TEST_USER, signer=TEST_SIGNER, private_key=TEST_KEY
+    )
+    assert "Content-Type" not in client.session.headers
+    assert "User-Agent" in client.session.headers
+
+
+def test_signed_get_transmits_exact_signed_string_in_url():
     client = _make_client()
     signed = _spy_signed(client)
     client.get_account_info()
-    method, _url, transmitted = client.session.captured[0]
+    method, url, body, headers = client.session.captured[0]
     assert method == "GET"
-    assert isinstance(transmitted, str)
-    assert transmitted == signed[0]
+    assert body is None
+    assert headers is not None
+    assert "Content-Type" not in headers
+    assert signed[0] in url
+    assert "&signature=" in url
+    _base, query = url.split("?", 1)
+    assert query == signed[0]
+
+
+def test_unsigned_get_carries_no_content_type_and_no_body():
+    client = _make_client()
+    client.ping()
+    method, url, body, headers = client.session.captured[0]
+    assert method == "GET"
+    assert body is None
+    assert url.endswith("/fapi/v3/ping")
+    assert "?" not in url
+    assert headers is not None
+    assert "Content-Type" not in headers
+
+
+def test_unsigned_get_appends_query_string():
+    client = _make_client()
+    client.get_book_ticker("ASTERUSDT")
+    method, url, body, headers = client.session.captured[0]
+    assert method == "GET"
+    assert body is None
+    assert "symbol=ASTERUSDT" in url
+    assert "Content-Type" not in headers
 
 
 def test_signed_post_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
     client.create_order("ASTERUSDT", "BUY", "MARKET", quantity=1)
-    method, _url, transmitted = client.session.captured[0]
+    method, _url, transmitted, headers = client.session.captured[0]
     assert method == "POST"
     assert isinstance(transmitted, str)
     assert transmitted == signed[0]
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
 def test_signed_delete_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
     client.cancel_order("ASTERUSDT", order_id=123)
-    method, _url, transmitted = client.session.captured[0]
+    method, _url, transmitted, headers = client.session.captured[0]
     assert method == "DELETE"
     assert transmitted == signed[0]
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
 def test_signed_put_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
     client.modify_batch_orders([{"symbol": "ASTERUSDT", "orderId": "1"}])
-    method, _url, transmitted = client.session.captured[0]
+    method, _url, transmitted, headers = client.session.captured[0]
     assert method == "PUT"
     assert transmitted == signed[0]
-
-
-def test_unsigned_call_passes_plain_dict():
-    client = _make_client()
-    client.get_book_ticker("ASTERUSDT")
-    _method, _url, transmitted = client.session.captured[0]
-    assert isinstance(transmitted, dict)
-    assert transmitted == {"symbol": "ASTERUSDT"}
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
 def test_http_400_raises_runtime_error_with_body():
@@ -174,15 +206,15 @@ def test_create_order_reduce_only_false_omits_param():
 def test_get_leverage_brackets_plural_path():
     client = _make_client()
     client.get_leverage_brackets()
-    _method, url, _payload = client.session.captured[0]
-    assert url.endswith("/fapi/v3/leverageBrackets")
+    _method, url, _payload, _headers = client.session.captured[0]
+    assert urllib.parse.urlparse(url).path.endswith("/fapi/v3/leverageBrackets")
 
 
 def test_get_leverage_bracket_alias_same_plural_path():
     client = _make_client()
     client.get_leverage_bracket()
-    _method, url, _payload = client.session.captured[0]
-    assert url.endswith("/fapi/v3/leverageBrackets")
+    _method, url, _payload, _headers = client.session.captured[0]
+    assert urllib.parse.urlparse(url).path.endswith("/fapi/v3/leverageBrackets")
 
 
 def test_place_batch_orders_sends_json_array_string():

@@ -5,4 +5,4 @@ Built on Aster FAPI (futures) and SAPI (spot) capabilities, providing MCP tools
 such as market data, trading, and account access for AI agents.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

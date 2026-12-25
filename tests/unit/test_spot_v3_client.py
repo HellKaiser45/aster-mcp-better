@@ -29,12 +29,14 @@ class _FakeSession:
         self.captured = []
         self.response = response or _FakeResponse()
 
-    def get(self, url, params=None, timeout=None, **kwargs):
-        self.captured.append(("GET", url, params))
+    def get(self, url, params=None, timeout=None, headers=None, **kwargs):
+        self.captured.append(("GET", url, params, headers))
         return self.response
 
-    def request(self, method, url, data=None, timeout=None, **kwargs):
-        self.captured.append((method, url, data))
+    def request(
+        self, method, url, data=None, timeout=None, headers=None, **kwargs
+    ):
+        self.captured.append((method, url, data, headers))
         return self.response
 
 
@@ -114,7 +116,7 @@ def test_all_requests_use_api_v3_paths():
     client.close_listen_key()
 
     assert client.session.captured
-    for _method, url, _payload in client.session.captured:
+    for _method, url, _payload, _headers in client.session.captured:
         assert "/api/v3/" in url
         assert "/api/v1" not in url
 
@@ -127,43 +129,83 @@ def test_spot_base_url_helper_defaults_when_no_fapi():
     assert _spot_base_url("https://example.com") == "https://sapi.asterdex.com"
 
 
+# ---------- session-level headers ----------
+def test_session_has_no_content_type_header():
+    client = AsterSpotClientV3(
+        user=TEST_USER,
+        signer=TEST_SIGNER,
+        private_key=TEST_KEY,
+    )
+    assert "Content-Type" not in client.session.headers
+    assert "User-Agent" in client.session.headers
+
+
 # ---------- transmit semantics ----------
-def test_signed_get_transmits_exact_signed_string():
+def test_signed_get_transmits_exact_signed_string_in_url():
     client = _make_client()
     signed = _spy_signed(client)
     client.get_account()
-    method, _url, transmitted = client.session.captured[0]
+    method, url, body, headers = client.session.captured[0]
     assert method == "GET"
-    assert isinstance(transmitted, str)
-    assert transmitted == signed[0]
+    assert body is None
+    assert headers is not None
+    assert "Content-Type" not in headers
+    assert signed[0] in url
+    _base, query = url.split("?", 1)
+    assert query == signed[0]
+    assert "&signature=" in url
+
+
+def test_signed_get_query_is_verbatim_signed_string():
+    client = _make_client()
+    signed = _spy_signed(client)
+    client.get_account()
+    _method, url, _body, _headers = client.session.captured[0]
+    _base, query = url.split("?", 1)
+    assert query == signed[0]
+
+
+def test_unsigned_get_carries_no_content_type_and_no_body():
+    client = _make_client()
+    client.ping()
+    method, url, body, headers = client.session.captured[0]
+    assert method == "GET"
+    assert body is None
+    assert url.endswith("/api/v3/ping")
+    assert "?" not in url
+    assert headers is not None
+    assert "Content-Type" not in headers
 
 
 def test_signed_post_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
     client.create_order("ASTERUSDT", "BUY", "MARKET", quantity=1)
-    method, _url, transmitted = client.session.captured[0]
+    method, _url, transmitted, headers = client.session.captured[0]
     assert method == "POST"
     assert isinstance(transmitted, str)
     assert transmitted == signed[0]
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
 def test_signed_delete_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
     client.cancel_order("ASTERUSDT", order_id=123)
-    method, _url, transmitted = client.session.captured[0]
+    method, _url, transmitted, headers = client.session.captured[0]
     assert method == "DELETE"
     assert transmitted == signed[0]
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
 def test_signed_put_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
     client.keepalive_listen_key()
-    method, _url, transmitted = client.session.captured[0]
+    method, _url, transmitted, headers = client.session.captured[0]
     assert method == "PUT"
     assert transmitted == signed[0]
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
 
 
 def test_unsigned_calls_pass_plain_dict_without_auth():
@@ -177,18 +219,20 @@ def test_unsigned_calls_pass_plain_dict_without_auth():
     for call in calls:
         call()
     assert len(client.session.captured) == 4
-    for _method, _url, transmitted in client.session.captured:
-        assert isinstance(transmitted, dict)
-        if transmitted:
-            assert "signature" not in transmitted
-            assert "nonce" not in transmitted
+    for _method, url, body, headers in client.session.captured:
+        assert body is None
+        assert "Content-Type" not in headers
+        query = url.split("?", 1)[1] if "?" in url else ""
+        assert "signature=" not in query
+        assert "nonce=" not in query
 
 
-def test_unsigned_ping_sends_empty_dict():
+def test_unsigned_ping_sends_no_query_string():
     client = _make_client()
     client.ping()
-    _method, _url, transmitted = client.session.captured[0]
-    assert transmitted == {}
+    _method, url, body, _headers = client.session.captured[0]
+    assert body is None
+    assert url.endswith("/api/v3/ping")
 
 
 # ---------- include_user nuance ----------

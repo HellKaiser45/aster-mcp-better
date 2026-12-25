@@ -11,6 +11,7 @@ Reference: https://github.com/asterdex/api-docs/blob/master/aster-finance-future
 """
 
 import json
+import urllib.parse
 import requests
 from typing import Any, Dict, List, Optional
 
@@ -34,7 +35,6 @@ class AsterClientV3:
         self.base_url = base_url.rstrip("/")
         self.session = requests.Session()
         self.session.headers.update({
-            "Content-Type": "application/x-www-form-urlencoded",
             "User-Agent": f"aster-mcp/{__version__}",
         })
 
@@ -55,9 +55,23 @@ class AsterClientV3:
             payload = params
 
         if method == "GET":
-            resp = self.session.get(url, params=payload, timeout=30)
+            if isinstance(payload, dict):
+                qs = urllib.parse.urlencode(payload)
+            else:
+                qs = payload
+            if qs:
+                url = f"{url}?{qs}"
+            resp = self.session.get(
+                url, headers={"Accept": "application/json"}, timeout=30
+            )
         elif method in ("POST", "PUT", "DELETE"):
-            resp = self.session.request(method, url, data=payload, timeout=30)
+            resp = self.session.request(
+                method,
+                url,
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                timeout=30,
+            )
         else:
             raise ValueError(f"Unsupported method: {method}")
 
