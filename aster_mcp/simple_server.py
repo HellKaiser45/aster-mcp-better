@@ -132,16 +132,25 @@ class SimpleAsterMCPServer:
             symbol: str,
             side: str,
             order_type: str,
-            quantity: float,
+            quantity: Optional[float] = None,
             price: Optional[float] = None,
             stop_price: Optional[float] = None,
             time_in_force: str = "GTC",
             reduce_only: bool = False,
+            close_position: bool = False,
+            working_type: Optional[str] = None,
+            price_protect: bool = False,
+            position_side: Optional[str] = None,
+            activation_price: Optional[float] = None,
+            callback_rate: Optional[float] = None,
+            new_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Place an order. order_type: LIMIT, MARKET, STOP, STOP_MARKET, etc."""
+            """Place an order. order_type: LIMIT, MARKET, STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET. close_position=true (STOP_MARKET/TAKE_PROFIT_MARKET only) forbids quantity. position_side: LONG/SHORT/BOTH. new_client_order_id: max ~36 chars, must be unique."""
             return t.create_order(
                 account_id, symbol, side, order_type, quantity,
                 price, stop_price, time_in_force, reduce_only,
+                close_position, working_type, price_protect, position_side,
+                activation_price, callback_rate, new_client_order_id,
             )
 
         @self.mcp.tool
@@ -168,6 +177,16 @@ class SimpleAsterMCPServer:
         ) -> Dict[str, Any]:
             """Query a single order"""
             return t.get_order(account_id, symbol, order_id, orig_client_order_id)
+
+        @self.mcp.tool
+        def get_open_order(
+            account_id: str,
+            symbol: str,
+            order_id: Optional[int] = None,
+            orig_client_order_id: Optional[str] = None,
+        ) -> Dict[str, Any]:
+            """Query a single open order"""
+            return t.get_open_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
         def get_open_orders(account_id: str, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -262,12 +281,15 @@ class SimpleAsterMCPServer:
             quote_order_qty: Optional[float] = None,
             price: Optional[float] = None,
             stop_price: Optional[float] = None,
-            time_in_force: str = "GTC",
+            time_in_force: Optional[str] = None,
+            new_client_order_id: Optional[str] = None,
+            self_trading_protection_mode: Optional[int] = None,
         ) -> Dict[str, Any]:
-            """Place a spot order. MARKET buys may use quote_order_qty, otherwise use quantity"""
+            """Place a spot order. MARKET buys may use quote_order_qty, otherwise use quantity. time_in_force is only sent when provided (LIMIT requires it; MARKET must omit it)"""
             return t.create_spot_order(
                 account_id, symbol, side, order_type,
                 quantity, quote_order_qty, price, stop_price, time_in_force,
+                new_client_order_id, self_trading_protection_mode,
             )
 
         @self.mcp.tool
@@ -354,6 +376,134 @@ class SimpleAsterMCPServer:
         ) -> Dict[str, Any]:
             """Transfer between spot and futures. kindType: SPOT_FUTURE (spot to futures), FUTURE_SPOT (futures to spot)"""
             return t.transfer_spot_futures(account_id, asset, amount, kind_type, client_tran_id)
+
+        @self.mcp.tool
+        def get_book_ticker(symbol: Optional[str] = None) -> Any:
+            """Futures best bid/ask price and quantity"""
+            return t.get_book_ticker(symbol)
+
+        @self.mcp.tool
+        def get_position_side_dual(account_id: str) -> Any:
+            """Query whether hedge mode (dual side position) is enabled"""
+            return t.get_position_side_dual(account_id)
+
+        @self.mcp.tool
+        def set_position_side_dual(account_id: str, dual_side_position: bool) -> Any:
+            """Enable (true) or disable (false) hedge mode (dual side position)"""
+            return t.set_position_side_dual(account_id, dual_side_position)
+
+        @self.mcp.tool
+        def set_stp_mode(
+            account_id: str,
+            stp_mode: str,
+            symbol: Optional[str] = None,
+        ) -> Any:
+            """Set the account self-trade prevention mode"""
+            return t.set_stp_mode(account_id, stp_mode, symbol)
+
+        @self.mcp.tool
+        def get_stp_mode(account_id: str) -> Any:
+            """Query the account self-trade prevention mode"""
+            return t.get_stp_mode(account_id)
+
+        @self.mcp.tool
+        def countdown_cancel_all(
+            account_id: str,
+            symbol: str,
+            countdown_time: int,
+        ) -> Any:
+            """Auto-cancel all open orders for a symbol after countdown_time milliseconds"""
+            return t.countdown_cancel_all(account_id, symbol, countdown_time)
+
+        @self.mcp.tool
+        def place_batch_orders(
+            account_id: str,
+            orders: List[Dict[str, Any]],
+        ) -> Any:
+            """Place multiple futures orders in one request. Each order dict uses the create_order field names (symbol, side, type, quantity, price, ...)"""
+            return t.place_batch_orders(account_id, orders)
+
+        @self.mcp.tool
+        def modify_batch_orders(
+            account_id: str,
+            orders: List[Dict[str, Any]],
+        ) -> Any:
+            """Modify multiple futures orders in one request"""
+            return t.modify_batch_orders(account_id, orders)
+
+        @self.mcp.tool
+        def cancel_batch_orders(
+            account_id: str,
+            symbol: str,
+            order_id_list: Optional[List[int]] = None,
+            orig_client_order_id_list: Optional[List[str]] = None,
+        ) -> Any:
+            """Cancel multiple futures orders in one request"""
+            return t.cancel_batch_orders(
+                account_id, symbol, order_id_list, orig_client_order_id_list
+            )
+
+        @self.mcp.tool
+        def place_chase_order(
+            account_id: str,
+            symbol: str,
+            side: str,
+            quantity: float,
+            quantity_unit: str = "BASE",
+            position_side: Optional[str] = None,
+            reduce_only: bool = False,
+            chase_offset: Optional[float] = None,
+            chase_offset_type: Optional[str] = None,
+            max_chase_offset: Optional[float] = None,
+            max_chase_offset_type: Optional[str] = None,
+            time_in_force: Optional[str] = None,
+            client_strategy_id: Optional[str] = None,
+        ) -> Any:
+            """Place a chase order"""
+            return t.place_chase_order(
+                account_id, symbol, side, quantity, quantity_unit,
+                position_side, reduce_only, chase_offset, chase_offset_type,
+                max_chase_offset, max_chase_offset_type, time_in_force,
+                client_strategy_id,
+            )
+
+        @self.mcp.tool
+        def update_chase_order(
+            account_id: str,
+            symbol: str,
+            strategy_id: Optional[int] = None,
+            client_strategy_id: Optional[str] = None,
+            quantity: Optional[float] = None,
+            quantity_unit: Optional[str] = None,
+            chase_offset: Optional[float] = None,
+            max_chase_offset: Optional[float] = None,
+            query: bool = False,
+        ) -> Any:
+            """Update (or query) an active chase order"""
+            return t.update_chase_order(
+                account_id, symbol, strategy_id, client_strategy_id,
+                quantity, quantity_unit, chase_offset, max_chase_offset, query,
+            )
+
+        @self.mcp.tool
+        def get_spot_trades(symbol: str, limit: int = 500) -> List[Dict]:
+            """Spot recent market trades"""
+            return t.get_spot_trades(symbol, limit)
+
+        @self.mcp.tool
+        def get_spot_book_ticker(symbol: Optional[str] = None) -> Any:
+            """Spot best bid/ask price and quantity"""
+            return t.get_spot_book_ticker(symbol)
+
+        @self.mcp.tool
+        def get_spot_open_order(
+            account_id: str,
+            symbol: str,
+            order_id: Optional[int] = None,
+            orig_client_order_id: Optional[str] = None,
+        ) -> Dict[str, Any]:
+            """Query a single open spot order"""
+            return t.get_spot_open_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
         def get_server_info() -> Dict[str, Any]:

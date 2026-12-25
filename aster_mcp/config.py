@@ -1,7 +1,9 @@
 """
 Configuration management module
 
-Provides encrypted API key storage and multi-account management. Sensitive information is stored encrypted with Fernet in ~/.config/aster-mcp/
+Provides encrypted credential storage and multi-account management. Sensitive information is stored encrypted with Fernet in ~/.config/aster-mcp/
+
+All accounts use V3 EIP-712 key-signature authentication.
 """
 
 import os
@@ -73,27 +75,6 @@ class ConfigManager:
     def add_account(
         self,
         account_id: str,
-        api_key: str,
-        api_secret: str,
-        base_url: str = "https://fapi.asterdex.com",
-        description: str = "",
-    ) -> None:
-        if account_id in self._config["accounts"]:
-            raise ValueError(f"Account {account_id} already exists")
-        self._config["accounts"][account_id] = {
-            "auth_type": "hmac",
-            "api_key": self.encrypt_value(api_key),
-            "api_secret": self.encrypt_value(api_secret),
-            "base_url": base_url.rstrip("/"),
-            "description": description,
-            "created_at": self._get_current_timestamp(),
-        }
-        self._save_config()
-        logger.info("Added account: %s", account_id)
-
-    def add_account_v3(
-        self,
-        account_id: str,
         user: str,
         signer: str,
         private_key: str,
@@ -125,14 +106,17 @@ class ConfigManager:
         if account_id not in self._config["accounts"]:
             raise ValueError(f"Account {account_id} does not exist")
         acc = self._config["accounts"][account_id].copy()
-        auth = acc.get("auth_type", "hmac")
-        if auth == "eip712":
-            acc["user"] = self.decrypt_value(acc["user"])
-            acc["signer"] = self.decrypt_value(acc["signer"])
-            acc["private_key"] = self.decrypt_value(acc["private_key"])
-        else:
-            acc["api_key"] = self.decrypt_value(acc["api_key"])
-            acc["api_secret"] = self.decrypt_value(acc["api_secret"])
+        auth = acc.get("auth_type")
+        if auth != "eip712" or not all(
+            acc.get(k) for k in ("user", "signer", "private_key")
+        ):
+            raise ValueError(
+                f"Account {account_id} uses the obsolete HMAC format or is incomplete. "
+                f"Re-add it with: aster-mcp config --account-id {account_id} --auth-type v3"
+            )
+        acc["user"] = self.decrypt_value(acc["user"])
+        acc["signer"] = self.decrypt_value(acc["signer"])
+        acc["private_key"] = self.decrypt_value(acc["private_key"])
         return acc
 
     def list_accounts(self) -> Dict[str, Dict[str, Any]]:
@@ -149,30 +133,6 @@ class ConfigManager:
     def update_account(
         self,
         account_id: str,
-        api_key: Optional[str] = None,
-        api_secret: Optional[str] = None,
-        base_url: Optional[str] = None,
-        description: Optional[str] = None,
-    ) -> None:
-        if account_id not in self._config["accounts"]:
-            raise ValueError(f"Account {account_id} does not exist")
-        acc = self._config["accounts"][account_id]
-        if acc.get("auth_type") == "eip712":
-            raise ValueError("V3 account: use update_account_v3 to update it")
-        if api_key is not None:
-            acc["api_key"] = self.encrypt_value(api_key)
-        if api_secret is not None:
-            acc["api_secret"] = self.encrypt_value(api_secret)
-        if base_url is not None:
-            acc["base_url"] = base_url.rstrip("/")
-        if description is not None:
-            acc["description"] = description
-        acc["updated_at"] = self._get_current_timestamp()
-        self._save_config()
-
-    def update_account_v3(
-        self,
-        account_id: str,
         user: Optional[str] = None,
         signer: Optional[str] = None,
         private_key: Optional[str] = None,
@@ -183,7 +143,10 @@ class ConfigManager:
             raise ValueError(f"Account {account_id} does not exist")
         acc = self._config["accounts"][account_id]
         if acc.get("auth_type") != "eip712":
-            raise ValueError("Non-V3 account: use update_account to update it")
+            raise ValueError(
+                f"Account {account_id} uses the obsolete HMAC format. "
+                f"Re-add it with: aster-mcp config --account-id {account_id} --auth-type v3"
+            )
         if user is not None:
             acc["user"] = self.encrypt_value(user.strip())
         if signer is not None:
@@ -200,9 +163,7 @@ class ConfigManager:
     def validate_account(self, account_id: str) -> bool:
         try:
             acc = self.get_account(account_id)
-            if acc.get("auth_type") == "eip712":
-                return bool(acc.get("user") and acc.get("signer") and acc.get("private_key"))
-            return bool(acc.get("api_key") and acc.get("api_secret"))
+            return bool(acc.get("user") and acc.get("signer") and acc.get("private_key"))
         except Exception:
             return False
 

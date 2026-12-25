@@ -20,4 +20,4 @@ def test_get_server_info_total_tools_matches_registered_tools():
     server, info = _server_info()
     registered = len(asyncio.run(server.mcp.list_tools()))
     assert info["total_tools"] == registered
-    assert registered == 41
+    assert registered == 56

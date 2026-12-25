@@ -19,8 +19,8 @@ import aster_mcp
 from . import __version__
 from .config import ConfigManager
 from .simple_server import SimpleAsterMCPServer
-from .client import AsterClient
 from .v3_client import AsterClientV3
+from .spot_v3_client import AsterSpotClientV3, _spot_base_url
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -40,10 +40,10 @@ def cli(verbose: bool) -> None:
 
 @cli.command()
 @click.option("--account-id", help="Account ID to configure")
-@click.option("--auth-type", type=click.Choice(["hmac", "v3"]), default="hmac",
-              help="Auth method: hmac (API Key/Secret) or v3 (EIP-712 key signature)")
+@click.option("--auth-type", type=click.Choice(["v3"]), default="v3",
+              help="Auth method (V3 EIP-712 key signature only)")
 def config(account_id: Optional[str], auth_type: str) -> None:
-    """Configure API keys and accounts. v3 uses user/signer/private_key for the pro API"""
+    """Configure V3 accounts (EIP-712: user / signer / private key)"""
     try:
         cm = ConfigManager()
         if account_id:
@@ -52,37 +52,21 @@ def config(account_id: Optional[str], auth_type: str) -> None:
                 return
             base_url = click.prompt("Base URL", default="https://fapi.asterdex.com", show_default=True)
             description = click.prompt("Account description (optional)", default="", show_default=False)
-
-            if auth_type == "v3":
-                user = click.prompt("User (main account wallet address)", hide_input=False)
-                signer = click.prompt("Signer (API wallet address)", hide_input=False)
-                private_key = click.prompt("Private Key (signer private key)", hide_input=True)
-                if account_id in accounts:
-                    if cm._config["accounts"][account_id].get("auth_type") == "eip712":
-                        cm.update_account_v3(account_id, user=user, signer=signer, private_key=private_key,
-                                            base_url=base_url, description=description)
-                        click.echo(f"✓ V3 account {account_id} updated")
-                    else:
-                        cm.remove_account(account_id)
-                        cm.add_account_v3(account_id, user, signer, private_key, base_url=base_url, description=description)
-                        click.echo(f"✓ Switched to V3 account {account_id}")
+            user = click.prompt("User (main account wallet address)", hide_input=False)
+            signer = click.prompt("Signer (API wallet address)", hide_input=False)
+            private_key = click.prompt("Private Key (signer private key)", hide_input=True)
+            if account_id in accounts:
+                if cm._config["accounts"][account_id].get("auth_type") == "eip712":
+                    cm.update_account(account_id, user=user, signer=signer, private_key=private_key,
+                                      base_url=base_url, description=description)
+                    click.echo(f"✓ V3 account {account_id} updated")
                 else:
-                    cm.add_account_v3(account_id, user, signer, private_key, base_url=base_url, description=description)
-                    click.echo(f"✓ V3 account {account_id} added")
+                    cm.remove_account(account_id)
+                    cm.add_account(account_id, user, signer, private_key, base_url=base_url, description=description)
+                    click.echo(f"✓ Switched to V3 account {account_id}")
             else:
-                api_key = click.prompt("API Key", hide_input=False)
-                api_secret = click.prompt("API Secret", hide_input=True)
-                if account_id in accounts:
-                    if cm._config["accounts"][account_id].get("auth_type") == "eip712":
-                        cm.remove_account(account_id)
-                        cm.add_account(account_id, api_key, api_secret, base_url=base_url, description=description)
-                        click.echo(f"✓ Switched to HMAC account {account_id}")
-                    else:
-                        cm.update_account(account_id, api_key=api_key, api_secret=api_secret, base_url=base_url, description=description)
-                        click.echo(f"✓ Account {account_id} updated")
-                else:
-                    cm.add_account(account_id, api_key, api_secret, base_url=base_url, description=description)
-                    click.echo(f"✓ Account {account_id} added")
+                cm.add_account(account_id, user, signer, private_key, base_url=base_url, description=description)
+                click.echo(f"✓ V3 account {account_id} added")
             if click.confirm("Test the connection?", default=True):
                 _test_connection(account_id)
         else:
@@ -94,7 +78,6 @@ def config(account_id: Optional[str], auth_type: str) -> None:
 
 def _interactive_setup(cm: ConfigManager) -> None:
     click.echo("=== Aster MCP configuration wizard ===\n")
-    auth_choice = click.prompt("Auth method", type=click.Choice(["hmac", "v3"]), default="hmac")
     while True:
         account_id = click.prompt("Account ID (e.g. main)", default="main").strip() or "main"
         if account_id in cm.list_accounts() and not click.confirm(f"Account {account_id} already exists. Overwrite?"):
@@ -102,32 +85,19 @@ def _interactive_setup(cm: ConfigManager) -> None:
         base_url = click.prompt("Base URL", default="https://fapi.asterdex.com")
         description = click.prompt("Account description (optional)", default="")
         try:
-            if auth_choice == "v3":
-                user = click.prompt("User (main account wallet address)")
-                signer = click.prompt("Signer (API wallet address)")
-                private_key = click.prompt("Private Key (signer private key)", hide_input=True)
-                if account_id in cm._config["accounts"]:
-                    if cm._config["accounts"][account_id].get("auth_type") == "eip712":
-                        cm.update_account_v3(account_id, user=user, signer=signer, private_key=private_key,
-                                            base_url=base_url, description=description)
-                    else:
-                        cm.remove_account(account_id)
-                        cm.add_account_v3(account_id, user, signer, private_key, base_url=base_url, description=description)
+            user = click.prompt("User (main account wallet address)")
+            signer = click.prompt("Signer (API wallet address)")
+            private_key = click.prompt("Private Key (signer private key)", hide_input=True)
+            if account_id in cm._config["accounts"]:
+                if cm._config["accounts"][account_id].get("auth_type") == "eip712":
+                    cm.update_account(account_id, user=user, signer=signer, private_key=private_key,
+                                      base_url=base_url, description=description)
                 else:
-                    cm.add_account_v3(account_id, user, signer, private_key, base_url=base_url, description=description)
-                click.echo(f"✓ V3 account {account_id} configured")
+                    cm.remove_account(account_id)
+                    cm.add_account(account_id, user, signer, private_key, base_url=base_url, description=description)
             else:
-                api_key = click.prompt("API Key")
-                api_secret = click.prompt("API Secret", hide_input=True)
-                if account_id in cm._config["accounts"]:
-                    if cm._config["accounts"][account_id].get("auth_type") == "eip712":
-                        cm.remove_account(account_id)
-                        cm.add_account(account_id, api_key, api_secret, base_url=base_url, description=description)
-                    else:
-                        cm.update_account(account_id, api_key=api_key, api_secret=api_secret, base_url=base_url, description=description)
-                else:
-                    cm.add_account(account_id, api_key, api_secret, base_url=base_url, description=description)
-                click.echo(f"✓ Account {account_id} configured")
+                cm.add_account(account_id, user, signer, private_key, base_url=base_url, description=description)
+            click.echo(f"✓ V3 account {account_id} configured")
         except Exception as e:
             click.echo(f"✗ Failed: {e}")
             continue
@@ -266,25 +236,67 @@ def _test_connection(account_id: str) -> None:
     try:
         cm = ConfigManager()
         acc = cm.get_account(account_id)
-        base = acc.get("base_url", "https://fapi.asterdex.com")
-        if acc.get("auth_type") == "eip712":
-            c = AsterClientV3(acc["user"], acc["signer"], acc["private_key"], base)
-        else:
-            c = AsterClient(acc["api_key"], acc["api_secret"], base)
-        t = c.get_server_time()
-        click.echo("✓ Public endpoint reachable")
+    except Exception as e:
+        click.echo(f"✗ Could not load account {account_id}: {e}", err=True)
+        sys.exit(1)
+
+    base = acc.get("base_url", "https://fapi.asterdex.com")
+    spot_base = _spot_base_url(base)
+    c_futures = AsterClientV3(acc["user"], acc["signer"], acc["private_key"], base)
+    c_spot = AsterSpotClientV3(
+        acc["user"], acc["signer"], acc["private_key"], spot_base
+    )
+
+    # --- public probes ---
+    try:
+        t = c_futures.get_server_time()
+        click.echo("✓ Futures public endpoint reachable")
         click.echo(f"  Server time: {t}")
     except Exception as e:
-        click.echo(f"✗ Public endpoint unreachable: {e}", err=True)
-        sys.exit(1)
+        click.echo(f"✗ Futures public endpoint unreachable: {e}", err=True)
     try:
-        info = c.get_account_info()
+        c_spot.ping()
+        click.echo("✓ Spot public endpoint reachable")
+    except Exception as e:
+        click.echo(f"✗ Spot public endpoint unreachable: {e}", err=True)
+
+    # --- signed probes: report each market separately ---
+    errors = {}
+    futures_ok = False
+    try:
+        info = c_futures.get_account_info()
         n = len(info) if hasattr(info, "__len__") else 0
-        click.echo("✓ Signed request accepted")
+        futures_ok = True
+        click.echo("✓ Futures signed request accepted")
         click.echo(f"  Account payload: {n} fields")
     except Exception as e:
-        click.echo(f"✗ Signed request failed: {e}", err=True)
+        errors["futures"] = str(e)
+        click.echo(f"✗ Futures signed request failed: {e}", err=True)
+
+    spot_ok = False
+    try:
+        c_spot.get_account()
+        spot_ok = True
+        click.echo("✓ Spot signed request accepted")
+    except Exception as e:
+        errors["spot"] = str(e)
+        click.echo(f"✗ Spot signed request failed: {e}", err=True)
+
+    if not futures_ok and not spot_ok:
+        click.echo("✗ Both futures and spot signed probes failed", err=True)
         sys.exit(1)
+    if not futures_ok:
+        click.echo(
+            f"⚠ Futures market unavailable: {errors['futures']} "
+            "(continuing; the account may be spot-only)",
+            err=True,
+        )
+    if not spot_ok:
+        click.echo(
+            f"⚠ Spot market unavailable: {errors['spot']} "
+            "(continuing; the account may be futures-only)",
+            err=True,
+        )
 
 
 @cli.command()

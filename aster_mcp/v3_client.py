@@ -2,45 +2,20 @@
 Aster FAPI v3 client (EIP-712 key signature)
 
 Used to talk to the Aster professional API (aster-finance-futures-api-v3_CN),
-signing with EIP-712 structured data.
+signing with EIP-712 structured data via the shared EIP712Signer.
+
 Auth parameters: user (main account wallet address), signer (API wallet address),
 nonce (microsecond timestamp), signature.
 
 Reference: https://github.com/asterdex/api-docs/blob/master/aster-finance-futures-api-v3_CN.md
 """
 
-import time
+import json
 import requests
 from typing import Any, Dict, List, Optional
 
 from . import __version__
-
-# EIP-712 signature dependency, optional install
-try:
-    from eth_account.messages import encode_typed_data
-    from eth_account import Account
-    _HAS_ETH_ACCOUNT = True
-except ImportError:
-    _HAS_ETH_ACCOUNT = False
-
-# EIP-712 domain configuration (matches the Aster v3 docs)
-EIP712_DOMAIN = {
-    "name": "AsterSignTransaction",
-    "version": "1",
-    "chainId": 1666,
-    "verifyingContract": "0x0000000000000000000000000000000000000000",
-}
-
-
-def _params_to_str(params: Dict[str, Any]) -> str:
-    """Build the param string in dict insertion order.
-
-    NOT sorted on purpose: the exchange verifies the signature over the exact
-    param string it receives, in received order, so the signed string must
-    match the transmitted params byte for byte (insertion order is preserved
-    by requests for both params= and data=).
-    """
-    return "&".join(f"{k}={v}" for k, v in params.items())
+from .signing import EIP712Signer
 
 
 class AsterClientV3:
@@ -53,65 +28,15 @@ class AsterClientV3:
         private_key: str,
         base_url: str = "https://fapi.asterdex.com",
     ) -> None:
-        if not _HAS_ETH_ACCOUNT:
-            raise RuntimeError(
-                "aster-mcp v3 auth requires eth_account, install it with: pip install eth-account"
-            )
-        self.user = user.strip()
-        self.signer = signer.strip()
-        self._private_key = private_key.strip()
-        if self._private_key and not self._private_key.startswith("0x"):
-            self._private_key = "0x" + self._private_key
+        self._signer = EIP712Signer(signer=signer, private_key=private_key, user=user)
+        self.user = self._signer.user
+        self.signer = self._signer.signer
         self.base_url = base_url.rstrip("/")
         self.session = requests.Session()
         self.session.headers.update({
             "Content-Type": "application/x-www-form-urlencoded",
             "User-Agent": f"aster-mcp/{__version__}",
         })
-        self._last_nonce_ms = 0
-        self._nonce_seq = 0
-
-    def _next_nonce(self) -> int:
-        now_ms = int(time.time() * 1000)
-        if now_ms == self._last_nonce_ms:
-            self._nonce_seq += 1
-        else:
-            self._last_nonce_ms = now_ms
-            self._nonce_seq = 0
-        # FIX: nonce must be a microsecond timestamp (spec: valid within
-        # +/-60s of server time). Was now_ms * 1_000_000 (nanoseconds),
-        # which the exchange rejects as "Signature check failed".
-        return now_ms * 1_000 + self._nonce_seq
-
-    def _sign_eip712(self, params: Dict[str, Any]) -> str:
-        """EIP-712 signature: stringify params, add nonce/user/signer, produce signature
-
-        FIX: mutates `params` in place so that user/signer/nonce are actually
-        TRANSMITTED with the request (the exchange verifies the signature over
-        the received parameters, so anything signed must also be sent).
-        """
-        params["nonce"] = str(self._next_nonce())
-        params["user"] = self.user
-        params["signer"] = self.signer
-        param_str = _params_to_str(params)
-
-        typed_data = {
-            "types": {
-                "EIP712Domain": [
-                    {"name": "name", "type": "string"},
-                    {"name": "version", "type": "string"},
-                    {"name": "chainId", "type": "uint256"},
-                    {"name": "verifyingContract", "type": "address"},
-                ],
-                "Message": [{"name": "msg", "type": "string"}],
-            },
-            "primaryType": "Message",
-            "domain": EIP712_DOMAIN,
-            "message": {"msg": param_str},
-        }
-        message = encode_typed_data(full_message=typed_data)
-        signed = Account.sign_message(message, private_key=self._private_key)
-        return signed.signature.hex()
 
     def _request(
         self,
@@ -122,27 +47,21 @@ class AsterClientV3:
     ) -> Any:
         url = f"{self.base_url}{endpoint}"
         params = dict(params or {})
+        method = method.upper()
+
         if signed:
-            # FIX: sign directly on `params` so the auth params travel with the request
-            params["signature"] = self._sign_eip712(params)
-            # Freeze the exact signed order into a list of tuples so what is
-            # transmitted is provably identical to what was signed.
-            payload: Any = list(params.items())
+            payload: Any = self._signer.sign_params(params)
         else:
             payload = params
 
-        method = method.upper()
         if method == "GET":
             resp = self.session.get(url, params=payload, timeout=30)
         elif method in ("POST", "PUT", "DELETE"):
-            resp = self.session.request(
-                method, url, data=payload, timeout=30
-            )
+            resp = self.session.request(method, url, data=payload, timeout=30)
         else:
             raise ValueError(f"Unsupported method: {method}")
+
         if resp.status_code >= 400:
-            # FIX: surface the exchange error body instead of a bare
-            # "400 Bad Request" (the body carries codes like -1000 / -5050).
             raise RuntimeError(
                 f"Aster API {resp.status_code} on {method} {endpoint}: "
                 f"{resp.text[:500]}"
@@ -214,6 +133,12 @@ class AsterClientV3:
             params["symbol"] = symbol
         return self._request("GET", "/fapi/v3/ticker/price", params=params)
 
+    def get_book_ticker(self, symbol: Optional[str] = None) -> Any:
+        params = {}
+        if symbol:
+            params["symbol"] = symbol
+        return self._request("GET", "/fapi/v3/ticker/bookTicker", params=params)
+
     def get_funding_info(self, symbol: Optional[str] = None) -> Any:
         params = {}
         if symbol:
@@ -242,8 +167,7 @@ class AsterClientV3:
         return self._request("GET", "/fapi/v3/positionRisk", signed=True, params=params)
 
     def get_account_v4(self, recv_window: Optional[int] = None) -> Any:
-        """FIX: there is no /fapi/v4/account in the V3 API. Alias to v3 /account
-        so the get_account_v4 tool works on v3 accounts."""
+        """Alias to v3 /account (there is no /fapi/v4/account in the V3 API)."""
         return self.get_account_info(recv_window=recv_window)
 
     def get_income(
@@ -274,7 +198,7 @@ class AsterClientV3:
             params["recvWindow"] = recv_window
         return self._request("GET", "/fapi/v3/commissionRate", signed=True, params=params)
 
-    def get_leverage_bracket(
+    def get_leverage_brackets(
         self,
         symbol: Optional[str] = None,
         recv_window: Optional[int] = None,
@@ -284,7 +208,30 @@ class AsterClientV3:
             params["symbol"] = symbol
         if recv_window is not None:
             params["recvWindow"] = recv_window
-        return self._request("GET", "/fapi/v3/leverageBracket", signed=True, params=params)
+        return self._request("GET", "/fapi/v3/leverageBrackets", signed=True, params=params)
+
+    def get_leverage_bracket(
+        self,
+        symbol: Optional[str] = None,
+        recv_window: Optional[int] = None,
+    ) -> Any:
+        """Deprecated alias for get_leverage_brackets (plural)."""
+        return self.get_leverage_brackets(symbol=symbol, recv_window=recv_window)
+
+    def get_position_side_dual(self) -> Any:
+        return self._request("GET", "/fapi/v3/positionSide/dual", signed=True, params={})
+
+    def set_position_side_dual(self, dual_side_position: bool) -> Any:
+        params = {"dualSidePosition": "true" if dual_side_position else "false"}
+        return self._request("POST", "/fapi/v3/positionSide/dual", signed=True, params=params)
+
+    def get_stp_mode(self) -> Any:
+        return self._request("GET", "/fapi/v3/stpMode", signed=True, params={})
+
+    def set_stp_mode(self, symbol: Optional[str] = None, stp_mode: Optional[str] = None) -> Any:
+        """Set account-wide STP mode. Doc parameter is stpMode only (no symbol)."""
+        params = {"stpMode": stp_mode}
+        return self._request("POST", "/fapi/v3/stpMode", signed=True, params=params)
 
     # ---------- trading (requires signature) ----------
     def create_order(
@@ -292,30 +239,67 @@ class AsterClientV3:
         symbol: str,
         side: str,
         order_type: str,
-        quantity: float,
+        quantity: Optional[float] = None,
         price: Optional[float] = None,
         stop_price: Optional[float] = None,
         time_in_force: str = "GTC",
         reduce_only: bool = False,
         new_client_order_id: Optional[str] = None,
         recv_window: Optional[int] = None,
+        close_position: bool = False,
+        working_type: Optional[str] = None,
+        price_protect: bool = False,
+        position_side: Optional[str] = None,
+        activation_price: Optional[float] = None,
+        callback_rate: Optional[float] = None,
+        new_order_resp_type: Optional[str] = None,
+        nonce_window: Optional[int] = None,
     ) -> Any:
-        params = {
+        ot = order_type.upper()
+        params: Dict[str, Any] = {
             "symbol": symbol,
             "side": side.upper(),
-            "type": order_type.upper(),
-            "quantity": str(quantity),
-            "timeInForce": time_in_force,
-            "reduceOnly": str(reduce_only).lower(),
+            "type": ot,
         }
+        if position_side:
+            params["positionSide"] = position_side.upper()
+
+        if ot in ("LIMIT", "STOP", "TAKE_PROFIT"):
+            params["timeInForce"] = time_in_force
+
+        if close_position:
+            if ot not in ("STOP_MARKET", "TAKE_PROFIT_MARKET"):
+                raise ValueError(
+                    "closePosition=true is only valid for STOP_MARKET or "
+                    "TAKE_PROFIT_MARKET orders"
+                )
+            params["closePosition"] = "true"
+        else:
+            if reduce_only:
+                params["reduceOnly"] = "true"
+            if quantity is not None:
+                params["quantity"] = str(quantity)
+
         if price is not None:
             params["price"] = str(price)
         if stop_price is not None:
             params["stopPrice"] = str(stop_price)
         if new_client_order_id:
             params["newClientOrderId"] = new_client_order_id
+        if working_type:
+            params["workingType"] = working_type
+        if price_protect:
+            params["priceProtect"] = "true"
+        if activation_price is not None:
+            params["activationPrice"] = str(activation_price)
+        if callback_rate is not None:
+            params["callbackRate"] = str(callback_rate)
+        if new_order_resp_type:
+            params["newOrderRespType"] = new_order_resp_type
         if recv_window is not None:
             params["recvWindow"] = str(recv_window)
+        if nonce_window is not None:
+            params["nonceWindow"] = str(nonce_window)
         return self._request("POST", "/fapi/v3/order", signed=True, params=params)
 
     def cancel_order(
@@ -355,6 +339,22 @@ class AsterClientV3:
         if recv_window is not None:
             params["recvWindow"] = str(recv_window)
         return self._request("GET", "/fapi/v3/order", signed=True, params=params)
+
+    def get_open_order(
+        self,
+        symbol: str,
+        order_id: Optional[int] = None,
+        orig_client_order_id: Optional[str] = None,
+        recv_window: Optional[int] = None,
+    ) -> Any:
+        params = {"symbol": symbol}
+        if order_id is not None:
+            params["orderId"] = str(order_id)
+        if orig_client_order_id:
+            params["origClientOrderId"] = orig_client_order_id
+        if recv_window is not None:
+            params["recvWindow"] = str(recv_window)
+        return self._request("GET", "/fapi/v3/openOrder", signed=True, params=params)
 
     def get_open_orders(self, symbol: Optional[str] = None, recv_window: Optional[int] = None) -> Any:
         params = {}
@@ -420,6 +420,126 @@ class AsterClientV3:
         if recv_window is not None:
             params["recvWindow"] = str(recv_window)
         return self._request("POST", "/fapi/v3/marginType", signed=True, params=params)
+
+    def countdown_cancel_all(
+        self,
+        symbol: str,
+        countdown_time: int,
+        recv_window: Optional[int] = None,
+    ) -> Any:
+        params = {"symbol": symbol, "countdownTime": str(countdown_time)}
+        if recv_window is not None:
+            params["recvWindow"] = str(recv_window)
+        return self._request("POST", "/fapi/v3/countdownCancelAll", signed=True, params=params)
+
+    # ---------- batch orders ----------
+    def place_batch_orders(self, orders: List[Dict[str, Any]]) -> Any:
+        params = {"batchOrders": json.dumps(orders, separators=(",", ":"))}
+        return self._request("POST", "/fapi/v3/batchOrders", signed=True, params=params)
+
+    def modify_batch_orders(self, orders: List[Dict[str, Any]]) -> Any:
+        params = {"batchOrders": json.dumps(orders, separators=(",", ":"))}
+        return self._request("PUT", "/fapi/v3/batchOrders", signed=True, params=params)
+
+    def cancel_batch_orders(
+        self,
+        symbol: str,
+        order_id_list: Optional[List[int]] = None,
+        orig_client_order_id_list: Optional[List[str]] = None,
+        recv_window: Optional[int] = None,
+    ) -> Any:
+        if not order_id_list and not orig_client_order_id_list:
+            raise ValueError(
+                "Either order_id_list or orig_client_order_id_list must be provided"
+            )
+        params: Dict[str, Any] = {"symbol": symbol}
+        if order_id_list:
+            params["orderIdList"] = json.dumps(order_id_list, separators=(",", ":"))
+        if orig_client_order_id_list:
+            params["origClientOrderIdList"] = json.dumps(
+                orig_client_order_id_list, separators=(",", ":")
+            )
+        if recv_window is not None:
+            params["recvWindow"] = str(recv_window)
+        return self._request("DELETE", "/fapi/v3/batchOrders", signed=True, params=params)
+
+    # ---------- chase orders ----------
+    def place_chase_order(
+        self,
+        symbol: str,
+        side: str,
+        quantity: float,
+        quantity_unit: str = "BASE",
+        position_side: Optional[str] = None,
+        reduce_only: bool = False,
+        chase_offset: Optional[float] = None,
+        chase_offset_type: Optional[str] = None,
+        max_chase_offset: Optional[float] = None,
+        max_chase_offset_type: Optional[str] = None,
+        time_in_force: Optional[str] = None,
+        client_strategy_id: Optional[str] = None,
+    ) -> Any:
+        params: Dict[str, Any] = {
+            "symbol": symbol,
+            "side": side.upper(),
+            "quantityUnit": quantity_unit,
+            "quantity": str(quantity),
+        }
+        if position_side:
+            params["positionSide"] = position_side.upper()
+        if reduce_only:
+            params["reduceOnly"] = "true"
+        if chase_offset is not None:
+            params["chaseOffset"] = str(chase_offset)
+        if chase_offset_type:
+            params["chaseOffsetType"] = chase_offset_type
+        if max_chase_offset is not None:
+            params["maxChaseOffset"] = str(max_chase_offset)
+        if max_chase_offset_type:
+            params["maxChaseOffsetType"] = max_chase_offset_type
+        if time_in_force:
+            params["timeInForce"] = time_in_force
+        if client_strategy_id:
+            params["clientStrategyId"] = client_strategy_id
+        return self._request("POST", "/fapi/v3/chase", signed=True, params=params)
+
+    def update_chase_order(
+        self,
+        symbol: str,
+        strategy_id: Optional[int] = None,
+        client_strategy_id: Optional[str] = None,
+        quantity: Optional[float] = None,
+        quantity_unit: Optional[str] = None,
+        chase_offset: Optional[float] = None,
+        max_chase_offset: Optional[float] = None,
+        query: bool = False,
+    ) -> Any:
+        params: Dict[str, Any] = {"symbol": symbol}
+        if strategy_id is not None:
+            params["strategyId"] = str(strategy_id)
+        if client_strategy_id:
+            params["clientStrategyId"] = client_strategy_id
+        if quantity is not None:
+            params["quantity"] = str(quantity)
+        if quantity_unit:
+            params["quantityUnit"] = quantity_unit
+        if chase_offset is not None:
+            params["chaseOffset"] = str(chase_offset)
+        if max_chase_offset is not None:
+            params["maxChaseOffset"] = str(max_chase_offset)
+        if query:
+            params["query"] = "true"
+        return self._request("POST", "/fapi/v3/updateChase", signed=True, params=params)
+
+    # ---------- user data stream listen key ----------
+    def create_listen_key(self) -> Any:
+        return self._request("POST", "/fapi/v3/listenKey")
+
+    def keepalive_listen_key(self) -> Any:
+        return self._request("PUT", "/fapi/v3/listenKey")
+
+    def close_listen_key(self) -> Any:
+        return self._request("DELETE", "/fapi/v3/listenKey")
 
     def asset_transfer(
         self,
