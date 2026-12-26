@@ -98,6 +98,9 @@ class AsterSpotClientV3:
                 f"Aster Spot API {resp.status_code} on {method} {endpoint}: "
                 f"{resp.text[:500]}"
             )
+        text = getattr(resp, "text", None)
+        if text is not None and not str(text).strip():
+            return {}
         return resp.json()
 
     # ---------- public market data ----------
@@ -122,34 +125,6 @@ class AsterSpotClientV3:
         return self._request(
             "GET", "/api/v3/trades", params={"symbol": symbol, "limit": limit}
         )
-
-    def get_historical_trades(
-        self,
-        symbol: str,
-        limit: int = 500,
-        from_id: Optional[int] = None,
-    ) -> List[Dict]:
-        params: Dict[str, Any] = {"symbol": symbol, "limit": limit}
-        if from_id is not None:
-            params["fromId"] = from_id
-        return self._request("GET", "/api/v3/historicalTrades", params=params)
-
-    def get_agg_trades(
-        self,
-        symbol: str,
-        from_id: Optional[int] = None,
-        start_time: Optional[int] = None,
-        end_time: Optional[int] = None,
-        limit: int = 500,
-    ) -> List[Dict]:
-        params: Dict[str, Any] = {"symbol": symbol, "limit": limit}
-        if from_id is not None:
-            params["fromId"] = from_id
-        if start_time is not None:
-            params["startTime"] = start_time
-        if end_time is not None:
-            params["endTime"] = end_time
-        return self._request("GET", "/api/v3/aggTrades", params=params)
 
     def get_klines(
         self,
@@ -440,12 +415,3 @@ class AsterSpotClientV3:
             "POST", "/api/v3/asset/wallet/transfer", signed=True, params=params
         )
 
-    # ---------- user data stream listen key ----------
-    def create_listen_key(self) -> Any:
-        return self._request("POST", "/api/v3/listenKey", signed=True)
-
-    def keepalive_listen_key(self) -> Any:
-        return self._request("PUT", "/api/v3/listenKey", signed=True)
-
-    def close_listen_key(self) -> Any:
-        return self._request("DELETE", "/api/v3/listenKey", signed=True)

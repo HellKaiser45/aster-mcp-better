@@ -769,16 +769,6 @@ class AsterClientV3:
             params=params,
         )
 
-    # ---------- user data stream listen key ----------
-    def create_listen_key(self) -> Any:
-        return self._request("POST", "/fapi/v3/listenKey")
-
-    def keepalive_listen_key(self) -> Any:
-        return self._request("PUT", "/fapi/v3/listenKey")
-
-    def close_listen_key(self) -> Any:
-        return self._request("DELETE", "/fapi/v3/listenKey")
-
     def asset_transfer(
         self,
         asset: str,

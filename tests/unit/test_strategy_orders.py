@@ -156,11 +156,14 @@ def test_bracket_both_tp_and_sl_builds_otoco_three_legs():
     assert sl["workingType"] == "MARK_PRICE"
     assert sl["priceProtect"] == "true"
 
-    # Exit legs must not invent second* trigger wiring.
+    # OTOCO exit legs carry mutual second-trigger cancel wiring.
+    assert tp["secondDrivenId"] == "3"
+    assert tp["secondDrivenOn"] == "FILLED"
+    assert tp["secondTrigger"] == "CANCEL_ORDER"
+    assert sl["secondDrivenId"] == "2"
+    assert sl["secondDrivenOn"] == "FILLED"
+    assert sl["secondTrigger"] == "CANCEL_ORDER"
     for leg in legs[1:]:
-        assert "secondDrivenId" not in leg
-        assert "secondDrivenOn" not in leg
-        assert "secondTrigger" not in leg
         assert "firstDrivenId" not in leg
 
 
@@ -207,6 +210,11 @@ def test_bracket_only_sl_builds_oto_two_legs():
     assert legs[1]["stopPrice"] == "40000"
     assert legs[1]["side"] == "SELL"
     assert "quantity" not in legs[1]
+    # OTO has a single exit leg, so no second-trigger cancel wiring.
+    for leg in legs[1:]:
+        assert "secondDrivenId" not in leg
+        assert "secondDrivenOn" not in leg
+        assert "secondTrigger" not in leg
 
 
 def test_bracket_requires_at_least_one_exit_leg():

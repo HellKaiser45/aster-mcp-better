@@ -70,9 +70,30 @@ class SimpleAsterMCPServer:
             return t.get_klines(symbol, interval, since, limit)
 
         @self.mcp.tool
-        def get_funding_rate(symbol: Optional[str] = None) -> Any:
-            """Get funding rate / mark price. symbol is optional"""
-            return t.get_funding_rate(symbol)
+        def get_premium_index(symbol: Optional[str] = None) -> Any:
+            """Get mark price, index price, last funding rate and next funding time for a symbol. This is the current snapshot of mark/index price and the latest funding rate, NOT the historical funding-rate series (use get_funding_rate_history for that). Public endpoint: no account_id, no signature. Weight 1 per call. symbol is optional: pass e.g. BTCUSDT (BTC/USDT also accepted) to get one object; omit to get an array for all symbols."""
+            return t.get_premium_index(symbol)
+
+        @self.mcp.tool
+        def get_funding_rate_history(
+            symbol: Optional[str] = None,
+            start_time: Optional[int] = None,
+            end_time: Optional[int] = None,
+            limit: int = 100,
+        ) -> Any:
+            """Get historical funding rate records (fundingRate, fundingTime, symbol) from GET /fapi/v3/fundingRate. Public endpoint: no account_id, no signature. Weight 1 per call. Results are in ascending order (oldest first).
+
+ARGUMENTS
+Optional:
+- symbol: trading pair, e.g. BTCUSDT (BTC/USDT also accepted); omit for all symbols.
+- start_time: epoch milliseconds, inclusive lower bound.
+- end_time: epoch milliseconds, inclusive upper bound.
+- limit: int, default 100, max 1000 (values are clamped to 1..1000).
+
+NOTES
+- If start_time and end_time are omitted, the most recent `limit` records are returned.
+- If the number of records between start_time and end_time is larger than `limit`, records starting at start_time up to `limit` are returned."""
+            return t.get_funding_rate_history(symbol, start_time, end_time, limit)
 
         @self.mcp.tool
         def get_exchange_info(symbol: Optional[str] = None) -> Dict[str, Any]:
@@ -527,7 +548,7 @@ class SimpleAsterMCPServer:
 
 HOW IT WORKS
 - The entry is sub-order 1 (firstDrivenId "1", firstDrivenOn "FILLED", firstTrigger "PLACE_ORDER"). The exit legs are placed only after the entry fills. TP and SL are NOT live until the entry fills, so do not poll for them before the entry has filled.
-- If both take_profit_price and stop_loss_price are given, the strategy is OTOCO with 3 legs (entry, TP, SL). Legs 2 and 3 are one-cancels-the-other: when one exit fills or is cancelled, the other is cancelled automatically. The custom trigger fields secondDrivenId / secondDrivenOn / secondTrigger are intentionally left unset, relying on OTOCO's built-in one-cancels-the-other semantics; if you need different wiring use place_strategy_order.
+- If both take_profit_price and stop_loss_price are given, the strategy is OTOCO with 3 legs (entry, TP, SL). The exit legs are wired as one-cancels-the-other using the second-trigger fields: the TP leg (strategySubId "2") emits secondDrivenId "3", secondDrivenOn "FILLED", secondTrigger "CANCEL_ORDER"; the SL leg (strategySubId "3") emits secondDrivenId "2", secondDrivenOn "FILLED", secondTrigger "CANCEL_ORDER". So a TP fill cancels the SL and an SL fill cancels the TP. The entry leg keeps firstDrivenId "1", firstDrivenOn "FILLED", firstTrigger "PLACE_ORDER". For the 2-leg OTO case the single exit leg carries no second-trigger fields.
 - If only one of take_profit_price / stop_loss_price is given, the strategy is OTO with 2 legs.
 - Exit legs are always the opposite side of the entry (SELL exits for a BUY entry, BUY exits for a SELL entry), use TAKE_PROFIT_MARKET / STOP_MARKET with stopPrice equal to the price you pass, and set closePosition "true". Because closePosition is true there is NO quantity on the exit legs: closePosition=true closes the WHOLE position when triggered (not just the entry quantity). Do not send quantity with closePosition.
 

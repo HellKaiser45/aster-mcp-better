@@ -93,8 +93,6 @@ def test_all_requests_use_api_v3_paths():
     client.get_exchange_info("ASTERUSDT")
     client.get_order_book("ASTERUSDT")
     client.get_trades("ASTERUSDT")
-    client.get_historical_trades("ASTERUSDT")
-    client.get_agg_trades("ASTERUSDT")
     client.get_klines("ASTERUSDT", "1m")
     client.get_24hr_ticker("ASTERUSDT")
     client.get_symbol_price("ASTERUSDT")
@@ -111,9 +109,6 @@ def test_all_requests_use_api_v3_paths():
     client.get_user_trades("ASTERUSDT")
     client.get_transaction_history()
     client.asset_transfer("USDT", 1, "FUTURE_SPOT", "cid")
-    client.create_listen_key()
-    client.keepalive_listen_key()
-    client.close_listen_key()
 
     assert client.session.captured
     for _method, url, _payload, _headers in client.session.captured:
@@ -201,7 +196,7 @@ def test_signed_delete_transmits_exact_signed_string_as_data():
 def test_signed_put_transmits_exact_signed_string_as_data():
     client = _make_client()
     signed = _spy_signed(client)
-    client.keepalive_listen_key()
+    client._request("PUT", "/api/v3/ping", signed=True, params={})
     method, _url, transmitted, headers = client.session.captured[0]
     assert method == "PUT"
     assert transmitted == signed[0]

@@ -171,9 +171,25 @@ class AsterMCPTools:
         s = _norm_symbol(symbol)
         return self._public_futures().get_klines(s, interval, start_time=since, limit=limit)
 
-    def get_funding_rate(self, symbol: Optional[str] = None) -> Any:
+    def get_premium_index(self, symbol: Optional[str] = None) -> Any:
         s = _norm_symbol(symbol) if symbol else None
         return self._public_futures().get_premium_index(s)
+
+    def get_funding_rate_history(
+        self,
+        symbol: Optional[str] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 100,
+    ) -> Any:
+        s = _norm_symbol(symbol) if symbol else None
+        lim = max(1, min(1000, int(limit)))
+        return self._public_futures().get_funding_rate(
+            symbol=s,
+            start_time=start_time,
+            end_time=end_time,
+            limit=lim,
+        )
 
     def get_exchange_info(self, symbol: Optional[str] = None) -> Dict[str, Any]:
         s = _norm_symbol(symbol) if symbol else None
@@ -572,6 +588,13 @@ class AsterMCPTools:
             next_id += 1
 
         both = take_profit_price is not None and stop_loss_price is not None
+        if both:
+            legs[1]["secondDrivenId"] = legs[2]["strategySubId"]
+            legs[1]["secondDrivenOn"] = "FILLED"
+            legs[1]["secondTrigger"] = "CANCEL_ORDER"
+            legs[2]["secondDrivenId"] = legs[1]["strategySubId"]
+            legs[2]["secondDrivenOn"] = "FILLED"
+            legs[2]["secondTrigger"] = "CANCEL_ORDER"
         strategy_type = "OTOCO" if both else "OTO"
         response = self._get_client(account_id).place_strategy_order(
             strategy_type=strategy_type,
