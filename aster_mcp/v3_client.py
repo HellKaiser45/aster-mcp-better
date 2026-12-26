@@ -11,12 +11,36 @@ Reference: https://github.com/asterdex/api-docs/blob/master/aster-finance-future
 """
 
 import json
+import random
+import time
 import urllib.parse
 import requests
 from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .signing import EIP712Signer
+
+_MAX_ATTEMPTS = 3
+_RETRY_BASE_DELAY = 0.5
+_RETRY_MAX_DELAY = 2.0
+
+
+def _retry_delay(attempt: int, resp: Any) -> float:
+    headers = getattr(resp, "headers", None) or {}
+    raw = None
+    try:
+        raw = headers.get("Retry-After")
+        if raw is None:
+            raw = headers.get("retry-after")
+    except AttributeError:
+        raw = None
+    if raw is not None:
+        try:
+            return max(0.0, float(raw))
+        except (TypeError, ValueError):
+            pass
+    delay = min(_RETRY_MAX_DELAY, _RETRY_BASE_DELAY * (2 ** (attempt - 1)))
+    return delay + random.uniform(0, 0.05)
 
 
 class AsterClientV3:
@@ -38,11 +62,6 @@ class AsterClientV3:
             "User-Agent": f"aster-mcp/{__version__}",
         })
 
-    @property
-    def last_nonce(self) -> Optional[int]:
-        """Nonce used by the most recent signed request, or None."""
-        return self._signer.last_nonce
-
     def _request(
         self,
         method: str,
@@ -51,45 +70,58 @@ class AsterClientV3:
         params: Optional[Dict[str, Any]] = None,
         nonce: Optional[int] = None,
     ) -> Any:
-        url = f"{self.base_url}{endpoint}"
-        params = dict(params or {})
         method = method.upper()
-
-        if signed:
-            payload: Any = self._signer.sign_params(params, force_nonce=nonce)
-        else:
-            payload = params
-
-        if method == "GET":
-            if isinstance(payload, dict):
-                qs = urllib.parse.urlencode(payload)
-            else:
-                qs = payload
-            if qs:
-                url = f"{url}?{qs}"
-            resp = self.session.get(
-                url, headers={"Accept": "application/json"}, timeout=30
-            )
-        elif method in ("POST", "PUT", "DELETE"):
-            resp = self.session.request(
-                method,
-                url,
-                data=payload,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-                timeout=30,
-            )
-        else:
+        if method not in ("GET", "POST", "PUT", "DELETE"):
             raise ValueError(f"Unsupported method: {method}")
+        params = dict(params or {})
+        attempt = 0
+        while True:
+            attempt += 1
+            if signed:
+                payload: Any = self._signer.sign_params(params, force_nonce=nonce)
+            else:
+                payload = dict(params)
 
-        if resp.status_code >= 400:
-            raise RuntimeError(
-                f"Aster API {resp.status_code} on {method} {endpoint}: "
-                f"{resp.text[:500]}"
-            )
-        text = getattr(resp, "text", None)
-        if text is not None and not str(text).strip():
-            return {}
-        return resp.json()
+            url = f"{self.base_url}{endpoint}"
+            if method == "GET":
+                if isinstance(payload, dict):
+                    qs = urllib.parse.urlencode(payload)
+                else:
+                    qs = payload
+                if qs:
+                    url = f"{url}?{qs}"
+                resp = self.session.get(
+                    url, headers={"Accept": "application/json"}, timeout=30
+                )
+            else:
+                resp = self.session.request(
+                    method,
+                    url,
+                    data=payload,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    timeout=30,
+                )
+
+            status = resp.status_code
+            if status == 418:
+                raise RuntimeError(
+                    f"Aster API 418 on {method} {endpoint}: IP is banned by the "
+                    f"exchange (ban duration scales from 2 minutes to 3 days for "
+                    f"repeat offenders). Body: {resp.text[:500]}"
+                )
+            retryable = status == 429 or 500 <= status < 600
+            if retryable and attempt < _MAX_ATTEMPTS:
+                time.sleep(_retry_delay(attempt, resp))
+                continue
+            if status >= 400:
+                raise RuntimeError(
+                    f"Aster API {status} on {method} {endpoint}: "
+                    f"{resp.text[:500]}"
+                )
+            text = getattr(resp, "text", None)
+            if text is not None and not str(text).strip():
+                return {}
+            return resp.json()
 
     # ---------- public market data (v3 paths) ----------
     def ping(self) -> Dict:
@@ -232,14 +264,6 @@ class AsterClientV3:
         if recv_window is not None:
             params["recvWindow"] = recv_window
         return self._request("GET", "/fapi/v3/leverageBrackets", signed=True, params=params)
-
-    def get_leverage_bracket(
-        self,
-        symbol: Optional[str] = None,
-        recv_window: Optional[int] = None,
-    ) -> Any:
-        """Deprecated alias for get_leverage_brackets (plural)."""
-        return self.get_leverage_brackets(symbol=symbol, recv_window=recv_window)
 
     def get_position_side_dual(self) -> Any:
         return self._request("GET", "/fapi/v3/positionSide/dual", signed=True, params={})

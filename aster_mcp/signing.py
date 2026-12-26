@@ -59,11 +59,6 @@ class EIP712Signer:
             self._nonce_seq = 0
         return now_ms * 1000 + self._nonce_seq
 
-    def next_nonce(self) -> int:
-        """Microsecond timestamp, strictly increasing within one process."""
-        with self._nonce_lock:
-            return self._bump_nonce_locked()
-
     def sign_params(
         self,
         params: Mapping[str, Any],

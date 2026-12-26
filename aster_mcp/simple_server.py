@@ -46,17 +46,17 @@ class SimpleAsterMCPServer:
 
         @self.mcp.tool
         def ping() -> Dict[str, Any]:
-            """Check connectivity to the Aster service"""
+            """Check connectivity to the Aster futures REST API. Returns {} on success, or {"ok": false, "error": ...} if the request fails. Hits GET /fapi/v3/ping (weight 1). Public endpoint: no account_id required and never signed; uses the first configured account base_url when available. Required args: none. Gotcha: verifies transport reachability only, not credentials."""
             return t.ping()
 
         @self.mcp.tool
         def get_ticker(symbol: str) -> Dict[str, Any]:
-            """Get 24h ticker / latest price. symbol e.g. BTCUSDT or BTC/USDT"""
+            """Return 24-hour rolling ticker statistics (lastPrice, priceChangePercent, volume, quoteVolume, high, low, openTime, closeTime, count) for one futures symbol. Hits GET /fapi/v3/ticker/24hr (weight 1 for a single symbol; 40 if symbol were omitted). Public endpoint: no account_id, never signed. Required arg: symbol, e.g. BTCUSDT; BTC/USDT is also accepted and normalized. Gotcha: symbol is required here, so the weight stays 1."""
             return t.get_ticker(symbol)
 
         @self.mcp.tool
         def get_order_book(symbol: str, limit: int = 100) -> Dict[str, Any]:
-            """Get order book depth"""
+            """Return the futures order book snapshot with bids, asks, lastUpdateId and event timestamps. Hits GET /fapi/v3/depth (weight depends on limit: 2 for 5/10/20/50, 5 for 100, 10 for 500, 20 for 1000). Public endpoint: no account_id, never signed. Required args: symbol (BTCUSDT, BTC/USDT accepted); optional limit, default 100. Gotcha: valid limits are 5, 10, 20, 50, 100, 500, 1000; the default limit 100 costs weight 5."""
             return t.get_order_book(symbol, limit)
 
         @self.mcp.tool
@@ -66,12 +66,12 @@ class SimpleAsterMCPServer:
             since: Optional[int] = None,
             limit: int = 100,
         ) -> List[List]:
-            """Get klines. interval e.g. 1m, 5m, 1h, 4h, 1d"""
+            """Return futures candlestick bars as arrays [openTime, open, high, low, close, volume, closeTime, quoteVolume, trades, ...]. Hits GET /fapi/v3/klines (weight by limit: 1 under 100, 2 under 500, 5 up to 1000, 10 above 1000). Public endpoint: no account_id, never signed. Required args: symbol (BTCUSDT; BTC/USDT accepted), interval (1m, 5m, 15m, 1h, 4h, 1d, etc.), optional since epoch ms, limit default 100. Gotcha: omit since for the most recent bars; limit max is 1500 per spec."""
             return t.get_klines(symbol, interval, since, limit)
 
         @self.mcp.tool
         def get_premium_index(symbol: Optional[str] = None) -> Any:
-            """Get mark price, index price, last funding rate and next funding time for a symbol. This is the current snapshot of mark/index price and the latest funding rate, NOT the historical funding-rate series (use get_funding_rate_history for that). Public endpoint: no account_id, no signature. Weight 1 per call. symbol is optional: pass e.g. BTCUSDT (BTC/USDT also accepted) to get one object; omit to get an array for all symbols."""
+            """Return current mark price, index price, last funding rate and next funding time for a symbol (or an array for all symbols). Hits GET /fapi/v3/premiumIndex (weight 1). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: this is the latest funding snapshot, not the historical funding-rate series; use get_funding_rate_history for history. Omit symbol for all symbols."""
             return t.get_premium_index(symbol)
 
         @self.mcp.tool
@@ -97,32 +97,32 @@ NOTES
 
         @self.mcp.tool
         def get_exchange_info(symbol: Optional[str] = None) -> Dict[str, Any]:
-            """Get exchange / contract information"""
+            """Return futures exchange trading rules: rate limits, assets, and per-symbol metadata such as filters (tickSize, stepSize), status, orderTypes, timeInForce, pricePrecision, quantityPrecision and triggerProtect. Hits GET /fapi/v3/exchangeInfo (weight 1). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted) to narrow to one symbol. Gotcha: filters here define valid price/quantity grids before placing orders."""
             return t.get_exchange_info(symbol)
 
         @self.mcp.tool
         def get_balance(account_id: str) -> Dict[str, Any]:
-            """Query account balance"""
+            """Return futures account balances as a list of per-asset entries (asset, balance, crossWalletBalance, crossUnPnl, availableBalance, maxWithdrawAmount, marginAvailable, updateTime). Hits GET /fapi/v3/balance (weight 5). Signed endpoint: account_id is required (EIP-712 signature, nonce generated per request). Required args: account_id. Gotcha: weight 5, so avoid tight polling; use the user data stream for live balance updates."""
             return t.get_balance(account_id)
 
         @self.mcp.tool
         def get_positions(account_id: str, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
-            """Query positions. symbol optionally filters the result"""
+            """Return futures position risk records: entryPrice, markPrice, liquidationPrice, leverage, positionAmt, notional, unRealizedProfit, marginType, isolatedMargin, positionSide and updateTime. Hits GET /fapi/v3/positionRisk (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted) filters to one market. Gotcha: in one-way mode only BOTH positions appear; weight 5, do not poll in a tight loop."""
             return t.get_positions(account_id, symbol)
 
         @self.mcp.tool
         def get_account_info(account_id: str) -> Dict[str, Any]:
-            """Query account information (including position summary)"""
+            """Return futures account information: feeTier, canTrade/canDeposit/canWithdraw, total margin and balance summary, per-asset balances, and all positions. Hits GET /fapi/v3/account (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id. Gotcha: response is large and includes zero-size positions for all symbols; weight 5, prefer get_positions or get_balance when you only need one part."""
             return t.get_account_info(account_id)
 
         @self.mcp.tool
         def get_account_v4(account_id: str) -> Dict[str, Any]:
-            """Futures account information V4 (more complete, includes assets and positions)"""
+            """Return futures account information (the V4-style complete view with assets and positions). It is an alias that calls GET /fapi/v3/account, the same endpoint as get_account_info (weight 5), because the V3 API has no separate /fapi/v4/account path. Signed endpoint: account_id required (EIP-712). Required args: account_id. Gotcha: identical payload and weight to get_account_info; do not call both in a loop."""
             return t.get_account_v4(account_id)
 
         @self.mcp.tool
         def get_funding_info(symbol: Optional[str] = None) -> Any:
-            """Query funding rate configuration. symbol is optional"""
+            """Return funding rate configuration per symbol: interestRate, time, fundingIntervalHours, fundingFeeCap and fundingFeeFloor. Hits GET /fapi/v3/fundingInfo (weight 1). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted) to get one entry instead of an array. Gotcha: this is configuration (cap/floor/interval), not the live or historical funding rate."""
             return t.get_funding_info(symbol)
 
         @self.mcp.tool
@@ -134,17 +134,17 @@ NOTES
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
         ) -> Any:
-            """Futures account income / PnL flow. incomeType: TRANSFER, REALIZED_PNL, FUNDING_FEE, COMMISSION, etc."""
+            """Return futures account income/PNL flow records (symbol, incomeType, income, asset, info, time, tranId, tradeId). Hits GET /fapi/v3/income (weight 30). Signed endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted), income_type (TRANSFER, REALIZED_PNL, FUNDING_FEE, COMMISSION, etc.), limit, start_time, end_time epoch ms. Gotcha: weight 30; default window is the recent 7 days."""
             return t.get_income(account_id, symbol, income_type, limit, start_time, end_time)
 
         @self.mcp.tool
         def get_commission_rate(account_id: str, symbol: str) -> Dict[str, Any]:
-            """Futures user commission rate"""
+            """Return the futures user commission rate for a symbol: makerCommissionRate and takerCommissionRate. Hits GET /fapi/v3/commissionRate (weight 20). Signed endpoint: account_id required (EIP-712). Required args: account_id and symbol (BTCUSDT; BTC/USDT accepted). Gotcha: weight 20, so do not poll it repeatedly; rates reflect the account fee tier plus any per-symbol adjustment."""
             return t.get_commission_rate(account_id, symbol)
 
         @self.mcp.tool
         def get_leverage_bracket(account_id: str, symbol: Optional[str] = None) -> Any:
-            """Futures leverage bracket"""
+            """Return notional and leverage brackets for a symbol, or for all symbols when symbol is omitted: bracket, initialLeverage, notionalCap, notionalFloor, maintMarginRatio and cum. Hits GET /fapi/v3/leverageBrackets (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: the plural leverageBrackets path is the maintained one; the singular alias is deprecated."""
             return t.get_leverage_bracket(account_id, symbol)
 
         @self.mcp.tool
@@ -166,7 +166,7 @@ NOTES
             callback_rate: Optional[float] = None,
             new_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Place an order. order_type: LIMIT, MARKET, STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET. close_position=true (STOP_MARKET/TAKE_PROFIT_MARKET only) forbids quantity. position_side: LONG/SHORT/BOTH. new_client_order_id: max ~36 chars, must be unique."""
+            """Place a futures order and return the order acknowledgment (orderId, clientOrderId, status, origQty, price, side, positionSide, etc.). Hits POST /fapi/v3/order (weight 0 per the v3 spec; counts toward the order rate limit). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), side BUY/SELL, order_type (LIMIT, MARKET, STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET, TRAILING_STOP_MARKET); optional quantity, price, stop_price, time_in_force, reduce_only, close_position, working_type, price_protect, position_side, activation_price, callback_rate, new_client_order_id. Gotcha: close_position=true (STOP_MARKET/TAKE_PROFIT_MARKET only) forbids quantity; LIMIT needs time_in_force and price; MARKET needs quantity."""
             return t.create_order(
                 account_id, symbol, side, order_type, quantity,
                 price, stop_price, time_in_force, reduce_only,
@@ -181,12 +181,12 @@ NOTES
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Cancel an order. Provide either order_id or orig_client_order_id, not both"""
+            """Cancel one active futures order and return the canceled order object (orderId, clientOrderId, status CANCELED, etc.). Hits DELETE /fapi/v3/order (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: provide exactly one identifier; unknown or already-filled orders return an error body."""
             return t.cancel_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
         def cancel_all_orders(account_id: str, symbol: str) -> Dict[str, Any]:
-            """Cancel all open orders for a symbol"""
+            """Cancel all open futures orders for a single symbol and return {code, msg}. Hits DELETE /fapi/v3/allOpenOrders (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted). Gotcha: affects every open order on that symbol and does not touch other symbols; confirm before calling."""
             return t.cancel_all_orders(account_id, symbol)
 
         @self.mcp.tool
@@ -196,7 +196,7 @@ NOTES
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Query a single order"""
+            """Query one futures order by id and return its status and details (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /fapi/v3/order (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: canceled/expired orders with no fills older than 7 days are not found."""
             return t.get_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
@@ -206,12 +206,12 @@ NOTES
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Query a single open order"""
+            """Query one currently open futures order and return its details (orderId, clientOrderId, status NEW, price, origQty, executedQty, type, side). Hits GET /fapi/v3/openOrder (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: if the order is already filled or canceled the API returns an Order does not exist error."""
             return t.get_open_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
         def get_open_orders(account_id: str, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
-            """Current open orders"""
+            """Return all current open futures orders, optionally filtered to one symbol (orderId, clientOrderId, status, price, origQty, executedQty, type, side, time). Hits GET /fapi/v3/openOrders (weight 1 with a symbol, weight 40 without). Signed endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: always pass symbol when possible because omitting it costs weight 40."""
             return t.get_open_orders(account_id, symbol)
 
         @self.mcp.tool
@@ -222,7 +222,7 @@ NOTES
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
         ) -> List[Dict[str, Any]]:
-            """Order history"""
+            """Return futures order history (active, canceled or filled) as a list of order objects (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /fapi/v3/allOrders (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms. Gotcha: query window is limited (7 days by default), and weight is 5."""
             return t.get_all_orders(account_id, symbol, limit, start_time, end_time)
 
         @self.mcp.tool
@@ -233,17 +233,17 @@ NOTES
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
         ) -> List[Dict[str, Any]]:
-            """Trade history"""
+            """Return the futures account trade list for a symbol (id, orderId, price, qty, quoteQty, commission, commissionAsset, realizedPnl, side, positionSide, time). Hits GET /fapi/v3/userTrades (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms. Gotcha: if no time range is sent the last 7 days are returned; max span is 7 days."""
             return t.get_my_trades(account_id, symbol, limit, start_time, end_time)
 
         @self.mcp.tool
         def set_leverage(account_id: str, symbol: str, leverage: int) -> Dict[str, Any]:
-            """Set the leverage multiplier"""
+            """Set the initial leverage for one futures symbol and return {leverage, maxNotionalValue, symbol}. Hits POST /fapi/v3/leverage (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), leverage integer 1..125. Gotcha: the change affects the symbol's margin requirement and may fail if the resulting leverage is incompatible with an open position."""
             return t.set_leverage(account_id, symbol, leverage)
 
         @self.mcp.tool
         def set_margin_mode(account_id: str, symbol: str, margin_mode: str) -> Dict[str, Any]:
-            """Set the margin mode: ISOLATED or CROSSED"""
+            """Set the margin mode for one futures symbol to ISOLATED or CROSSED and return {code, msg}. Hits POST /fapi/v3/marginType (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), margin_mode ISOLATED or CROSSED. Gotcha: the exchange rejects changes while open orders or positions exist; changing to the current mode may return NO_NEED_TO_CHANGE_MARGIN_TYPE."""
             return t.set_margin_mode(account_id, symbol, margin_mode)
 
         @self.mcp.tool
@@ -253,28 +253,28 @@ NOTES
             amount: float,
             transfer_type: int,
         ) -> Dict[str, Any]:
-            """Futures account transfer. transfer_type: 1=spot->futures, 2=futures->spot"""
+            """Transfer funds between the spot and futures wallets and return {tranId, status}. Hits POST /fapi/v3/asset/wallet/transfer (weight 50). Signed endpoint: account_id required (EIP-712). Required args: account_id, asset (e.g. USDT), amount, transfer_type (1 = spot to futures, 2 = futures to spot; mapped to kindType SPOT_FUTURE/FUTURE_SPOT with a fresh idempotency id). Gotcha: weight 50, so do not poll; confirm the amount and direction before calling."""
             return t.transfer_funds(account_id, asset, amount, transfer_type)
 
         # ---------- Spot ----------
         @self.mcp.tool
         def get_spot_account(account_id: str) -> Dict[str, Any]:
-            """Spot account information (including balances: free/locked)"""
+            """Return the spot account: accountType, canTrade, canWithdraw, canDeposit, maker/taker commission, balances (asset, free, locked) and updateTime. Hits GET /api/v3/account on the spot base URL (weight 5). Signed spot endpoint: account_id required (EIP-712 spot signature). Required args: account_id. Gotcha: returns every spot asset including zero balances; weight 5, avoid tight polling."""
             return t.get_spot_account(account_id)
 
         @self.mcp.tool
         def get_spot_ticker(symbol: str) -> Dict[str, Any]:
-            """Spot 24h ticker"""
+            """Return 24-hour spot ticker statistics for one symbol (lastPrice, priceChangePercent, weightedAvgPrice, openPrice, highPrice, lowPrice, volume, quoteVolume, openTime, closeTime, count). Hits GET /api/v3/ticker/24hr on the spot base URL (weight 1 for one symbol, 40 for all symbols). Public endpoint: no account_id, never signed. Required args: symbol (BTCUSDT; BTC/USDT accepted and normalized). Gotcha: symbol is required here so weight is 1."""
             return t.get_spot_ticker(symbol)
 
         @self.mcp.tool
         def get_spot_price(symbol: Optional[str] = None) -> Any:
-            """Spot latest price"""
+            """Return the latest spot price for one symbol, or an array for all symbols when symbol is omitted (fields symbol, price, time). Hits GET /api/v3/ticker/price on the spot base URL (weight 1 for a single symbol, 2 when symbol is omitted). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: omitting symbol returns a large array and costs weight 2."""
             return t.get_spot_price(symbol)
 
         @self.mcp.tool
         def get_spot_order_book(symbol: str, limit: int = 100) -> Dict[str, Any]:
-            """Spot order book"""
+            """Return the spot order book snapshot (lastUpdateId, bids, asks). Hits GET /api/v3/depth on the spot base URL (weight depends on limit: 2 for 5/10/20/50, 5 for 100, 10 for 500, 20 for 1000). Public endpoint: no account_id, never signed. Required args: symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100. Gotcha: valid limits are 5, 10, 20, 50, 100, 500, 1000; the default limit 100 costs weight 5."""
             return t.get_spot_order_book(symbol, limit)
 
         @self.mcp.tool
@@ -284,12 +284,12 @@ NOTES
             since: Optional[int] = None,
             limit: int = 100,
         ) -> List[List]:
-            """Spot klines"""
+            """Return spot candlestick bars as arrays [openTime, open, high, low, close, volume, closeTime, quoteVolume, trades, ...]. Hits GET /api/v3/klines on the spot base URL (weight 1 under limit 100, 2 under 500, 5 up to 1000 or omitted, 10 above 1000). Public endpoint: no account_id, never signed. Required args: symbol (BTCUSDT; BTC/USDT accepted), interval (1m, 5m, 1h, 4h, 1d, etc.); optional since epoch ms, limit default 100. Gotcha: omit since for the most recent bars."""
             return t.get_spot_klines(symbol, interval, since, limit)
 
         @self.mcp.tool
         def get_spot_exchange_info(symbol: Optional[str] = None) -> Dict[str, Any]:
-            """Spot trading rules"""
+            """Return spot exchange trading rules: timezone, serverTime, rateLimits and per-symbol metadata (status, baseAsset, quoteAsset, filters such as tickSize and stepSize, orderTypes, permissions). Hits GET /api/v3/exchangeInfo on the spot base URL (weight 1). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted) to narrow to one symbol. Gotcha: use the filters here to validate spot price and quantity grids."""
             return t.get_spot_exchange_info(symbol)
 
         @self.mcp.tool
@@ -306,7 +306,7 @@ NOTES
             new_client_order_id: Optional[str] = None,
             self_trading_protection_mode: Optional[int] = None,
         ) -> Dict[str, Any]:
-            """Place a spot order. MARKET buys may use quote_order_qty, otherwise use quantity. time_in_force is only sent when provided (LIMIT requires it; MARKET must omit it)"""
+            """Place a spot order and return the order acknowledgment. Hits POST /api/v3/order on the spot base URL (weight 1). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), side BUY/SELL, order_type (LIMIT, MARKET, STOP, TAKE_PROFIT, STOP_MARKET, TAKE_PROFIT_MARKET); optional quantity, quote_order_qty, price, stop_price, time_in_force, new_client_order_id, self_trading_protection_mode. Gotcha: MARKET buys may use quote_order_qty instead of quantity; LIMIT requires time_in_force; MARKET must omit it; FOK is rejected on spot with -1115 INVALID_TIF."""
             return t.create_spot_order(
                 account_id, symbol, side, order_type,
                 quantity, quote_order_qty, price, stop_price, time_in_force,
@@ -320,12 +320,12 @@ NOTES
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Cancel a spot order"""
+            """Cancel one open spot order and return the canceled order object (orderId, clientOrderId, status CANCELED, etc.). Hits DELETE /api/v3/order on the spot base URL (weight 1). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: provide exactly one identifier; the order must still be open."""
             return t.cancel_spot_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
         def cancel_spot_all_orders(account_id: str, symbol: str) -> Dict[str, Any]:
-            """Cancel all open spot orders for a symbol"""
+            """Cancel all open spot orders for a single symbol and return {code, msg}. Hits DELETE /api/v3/allOpenOrders on the spot base URL (weight 1). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted). Gotcha: affects every open spot order on that symbol only; confirm before calling."""
             return t.cancel_spot_all_orders(account_id, symbol)
 
         @self.mcp.tool
@@ -335,7 +335,7 @@ NOTES
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Query a single spot order"""
+            """Query one spot order by id and return its details (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /api/v3/order on the spot base URL (weight 1). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: old canceled orders may no longer be returned."""
             return t.get_spot_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
@@ -343,7 +343,7 @@ NOTES
             account_id: str,
             symbol: Optional[str] = None,
         ) -> List[Dict[str, Any]]:
-            """Current spot open orders"""
+            """Return current open spot orders, optionally filtered to one symbol (orderId, clientOrderId, status, price, origQty, executedQty, type, side, time). Hits GET /api/v3/openOrders on the spot base URL (weight 1 with a symbol, weight 40 without). Signed spot endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: always pass symbol when possible because omitting it costs weight 40."""
             return t.get_spot_open_orders(account_id, symbol)
 
         @self.mcp.tool
@@ -354,7 +354,7 @@ NOTES
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
         ) -> List[Dict[str, Any]]:
-            """Spot order history"""
+            """Return spot order history (active, canceled or filled) as a list of order objects (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /api/v3/allOrders on the spot base URL (weight 5). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms. Gotcha: defaults to the last 7 days and costs weight 5."""
             return t.get_spot_all_orders(account_id, symbol, limit, start_time, end_time)
 
         @self.mcp.tool
@@ -365,7 +365,7 @@ NOTES
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
         ) -> List[Dict[str, Any]]:
-            """Spot trade history"""
+            """Return the spot account trade list, optionally filtered to one symbol (id, orderId, price, qty, quoteQty, commission, commissionAsset, time, isBuyer, isMaker, isBestMatch). Hits GET /api/v3/userTrades on the spot base URL (weight 5). Signed spot endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted), limit default 100, start_time, end_time epoch ms. Gotcha: weight 5; default window is the last 7 days."""
             return t.get_spot_my_trades(account_id, symbol, limit, start_time, end_time)
 
         @self.mcp.tool
@@ -377,14 +377,14 @@ NOTES
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
         ) -> Any:
-            """Spot transaction history. type: TRADE_TARGET, TRANSFER_SPOT_TO_FUTURE, etc."""
+            """Return spot transaction history records (tranId, tradeId, asset, symbol, balanceDelta, balanceInfo, time, type). Hits GET /api/v3/transactionHistory on the spot base URL (weight 30). Signed spot endpoint: account_id required (EIP-712). Required args: account_id; optional asset, type (TRADE_TARGET, TRADE_SOURCE, DEPOSIT, WITHDRAW, TRANSFER, etc.), limit default 100, start_time, end_time epoch ms. Gotcha: weight 30, avoid tight polling."""
             return t.get_spot_transaction_history(
                 account_id, asset, type, limit, start_time, end_time
             )
 
         @self.mcp.tool
         def get_spot_commission_rate(account_id: str, symbol: str) -> Dict[str, Any]:
-            """Spot commission rate for a symbol"""
+            """Return the spot user commission rate for a symbol: makerCommissionRate and takerCommissionRate. Hits GET /api/v3/commissionRate on the spot base URL (weight 20). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted). Gotcha: weight 20, so do not poll it repeatedly; rates reflect the account fee tier."""
             return t.get_spot_commission_rate(account_id, symbol)
 
         @self.mcp.tool
@@ -395,36 +395,35 @@ NOTES
             kind_type: str,
             client_tran_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Transfer between spot and futures. kindType: SPOT_FUTURE (spot to futures), FUTURE_SPOT (futures to spot)"""
+            """Transfer funds between spot and futures wallets through the spot API and return the transfer result. Hits POST /api/v3/asset/wallet/transfer on the spot base URL (weight 5). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, asset (e.g. USDT), amount, kind_type (SPOT_FUTURE for spot to futures, FUTURE_SPOT for futures to spot); optional client_tran_id idempotency key. Gotcha: confirm amount and direction; the futures endpoint transfer_funds uses weight 50 instead."""
             return t.transfer_spot_futures(account_id, asset, amount, kind_type, client_tran_id)
 
         @self.mcp.tool
         def get_book_ticker(symbol: Optional[str] = None) -> Any:
-            """Futures best bid/ask price and quantity"""
+            """Return the futures best bid/ask price and quantity for one symbol, or an array for all symbols when symbol is omitted (symbol, bidPrice, bidQty, askPrice, askQty, time). Hits GET /fapi/v3/ticker/bookTicker (weight 1 for one symbol, 2 when symbol omitted). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: omitting symbol costs weight 2."""
             return t.get_book_ticker(symbol)
 
         @self.mcp.tool
         def get_position_side_dual(account_id: str) -> Any:
-            """Query whether hedge mode (dual side position) is enabled"""
+            """Query whether hedge mode (dual-side position) is enabled and return {dualSidePosition: bool}. Hits GET /fapi/v3/positionSide/dual (weight 30). Signed endpoint: account_id required (EIP-712). Required args: account_id. Gotcha: the setting is account-wide across every symbol; weight 30, so do not poll in a tight loop."""
             return t.get_position_side_dual(account_id)
 
         @self.mcp.tool
         def set_position_side_dual(account_id: str, dual_side_position: bool) -> Any:
-            """Enable (true) or disable (false) hedge mode (dual side position)"""
+            """Enable (true) or disable (false) hedge mode (dual-side position) on every symbol and return {code, msg}. Hits POST /fapi/v3/positionSide/dual (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, dual_side_position boolean. Gotcha: account-wide change affecting all symbols; the exchange rejects it while open orders or positions exist, so confirm first."""
             return t.set_position_side_dual(account_id, dual_side_position)
 
         @self.mcp.tool
         def set_stp_mode(
             account_id: str,
             stp_mode: str,
-            symbol: Optional[str] = None,
         ) -> Any:
-            """Set the account self-trade prevention mode"""
-            return t.set_stp_mode(account_id, stp_mode, symbol)
+            """Set the account-wide self-trade prevention (STP) mode and return {code, msg}. Hits POST /fapi/v3/stpMode (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, stp_mode (EXPIRE_TAKER, EXPIRE_MAKER or EXPIRE_BOTH). Gotcha: applies to every symbol and replaces the current STP setting; confirm with the user before calling."""
+            return t.set_stp_mode(account_id, stp_mode)
 
         @self.mcp.tool
         def get_stp_mode(account_id: str) -> Any:
-            """Query the account self-trade prevention mode"""
+            """Query the account-wide self-trade prevention (STP) mode and return {stpMode}. Hits GET /fapi/v3/stpMode (weight 30). Signed endpoint: account_id required (EIP-712). Required args: account_id. Gotcha: applies to every symbol; weight 30, so query it once instead of polling."""
             return t.get_stp_mode(account_id)
 
         @self.mcp.tool
@@ -433,7 +432,7 @@ NOTES
             symbol: str,
             countdown_time: int,
         ) -> Any:
-            """Auto-cancel all open orders for a symbol after countdown_time milliseconds"""
+            """Start or reset the auto-cancel countdown that cancels all open futures orders for a symbol after countdown_time milliseconds. Hits POST /fapi/v3/countdownCancelAll (weight 10); returns {symbol, countdownTime}. Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), countdown_time ms (0 cancels the timer). Gotcha: heartbeat the endpoint to keep the timer alive; weight 10."""
             return t.countdown_cancel_all(account_id, symbol, countdown_time)
 
         @self.mcp.tool
@@ -441,7 +440,7 @@ NOTES
             account_id: str,
             orders: List[Dict[str, Any]],
         ) -> Any:
-            """Place multiple futures orders in one request. Each order dict uses the create_order field names (symbol, side, type, quantity, price, ...)"""
+            """Place up to 5 futures orders in one request and return a list with one result per order (orderId or error per item). Hits POST /fapi/v3/batchOrders (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, orders list of dicts using create_order field names (symbol, side, type, quantity, price, timeInForce, ...). Gotcha: orders are processed concurrently and not atomically; results follow request order and failures are per item."""
             return t.place_batch_orders(account_id, orders)
 
         @self.mcp.tool
@@ -449,7 +448,7 @@ NOTES
             account_id: str,
             orders: List[Dict[str, Any]],
         ) -> Any:
-            """Modify multiple futures orders in one request"""
+            """Amend up to 5 open LIMIT futures orders in one request and return a list with one result per order. Hits PUT /fapi/v3/batchOrders (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, orders list of dicts each with symbol, orderId or origClientOrderId, quantity and price. Gotcha: each order succeeds or fails independently; only LIMIT orders can be amended and modification resets time priority."""
             return t.modify_batch_orders(account_id, orders)
 
         @self.mcp.tool
@@ -459,7 +458,7 @@ NOTES
             order_id_list: Optional[List[int]] = None,
             orig_client_order_id_list: Optional[List[str]] = None,
         ) -> Any:
-            """Cancel multiple futures orders in one request"""
+            """Cancel up to 10 futures orders in one request and return a list with one result per order. Hits DELETE /fapi/v3/batchOrders (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus order_id_list or orig_client_order_id_list. Gotcha: at least one list is required and each list holds at most 10 ids; results report per-order success or error."""
             return t.cancel_batch_orders(
                 account_id, symbol, order_id_list, orig_client_order_id_list
             )
@@ -480,7 +479,7 @@ NOTES
             time_in_force: Optional[str] = None,
             client_strategy_id: Optional[str] = None,
         ) -> Any:
-            """Place a chase order"""
+            """Place a chase strategy order: a BBO-pegged GTX limit order that re-pegs to the best bid/ask until filled or cancelled. Hits POST /fapi/v3/chase (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), side, quantity (quantity_unit BASE by default); optional position_side, reduce_only, chase_offset, chase_offset_type, max_chase_offset, max_chase_offset_type, time_in_force, client_strategy_id. Gotcha: inspect it through get_strategy_open_order or update_chase_order; client_strategy_id max 28 chars."""
             return t.place_chase_order(
                 account_id, symbol, side, quantity, quantity_unit,
                 position_side, reduce_only, chase_offset, chase_offset_type,
@@ -500,7 +499,7 @@ NOTES
             max_chase_offset: Optional[float] = None,
             query: bool = False,
         ) -> Any:
-            """Update (or query) an active chase order"""
+            """Modify or query an active chase order in place (quantity, chase_offset, max_chase_offset) and return strategyStatus plus updateStatus SUCCESS or FAIL. Hits POST /fapi/v3/updateChase (weight 1, also counts toward the order rate limit). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus strategy_id or client_strategy_id; optional quantity, quantity_unit, chase_offset, max_chase_offset, query=true. Gotcha: check failureCode/updateStatus because HTTP 200 may carry FAIL."""
             return t.update_chase_order(
                 account_id, symbol, strategy_id, client_strategy_id,
                 quantity, quantity_unit, chase_offset, max_chase_offset, query,
@@ -508,12 +507,12 @@ NOTES
 
         @self.mcp.tool
         def get_spot_trades(symbol: str, limit: int = 500) -> List[Dict]:
-            """Spot recent market trades"""
+            """Return recent spot market trades for a symbol as a list of {id, price, qty, quoteQty, time, isBuyerMaker, isBestMatch}. Hits GET /api/v3/trades on the spot base URL (weight 1). Public endpoint: no account_id, never signed. Required args: symbol (BTCUSDT; BTC/USDT accepted); optional limit default 500 (max 1000). Gotcha: only market trades filled on the spot order book are returned."""
             return t.get_spot_trades(symbol, limit)
 
         @self.mcp.tool
         def get_spot_book_ticker(symbol: Optional[str] = None) -> Any:
-            """Spot best bid/ask price and quantity"""
+            """Return the spot best bid/ask price and quantity for one symbol, or an array for all symbols when symbol is omitted (symbol, bidPrice, bidQty, askPrice, askQty). Hits GET /api/v3/ticker/bookTicker on the spot base URL (weight 1 for one symbol, 2 when symbol omitted). Public endpoint: no account_id, never signed. Required args: none; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: omitting symbol costs weight 2."""
             return t.get_spot_book_ticker(symbol)
 
         @self.mcp.tool
@@ -523,7 +522,7 @@ NOTES
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
         ) -> Dict[str, Any]:
-            """Query a single open spot order"""
+            """Query one currently open spot order and return its details (orderId, clientOrderId, status NEW, price, origQty, executedQty, type, side, time). Hits GET /api/v3/openOrder on the spot base URL (weight 1). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: filled or canceled orders return an Order does not exist error."""
             return t.get_spot_open_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
@@ -545,6 +544,9 @@ NOTES
             entry_client_order_id: Optional[str] = None,
         ) -> Any:
             """Place a bracket strategy order: one entry order plus an optional take-profit and an optional stop-loss that are spawned automatically when the entry fills. This is the tool an AI agent should normally use to open a position with attached TP/SL. If you need OCO-only, a trailing-stop leg, a BBO-pegged leg, or custom trigger wiring, use place_strategy_order instead.
+
+ENDPOINT AND AUTH
+- Hits POST /fapi/v3/placeStrategyOrder (weight 50). Signed endpoint: account_id is required (EIP-712).
 
 HOW IT WORKS
 - The entry is sub-order 1 (firstDrivenId "1", firstDrivenOn "FILLED", firstTrigger "PLACE_ORDER"). The exit legs are placed only after the entry fills. TP and SL are NOT live until the entry fills, so do not poll for them before the entry has filled.
@@ -593,6 +595,9 @@ HOW TO VERIFY
         ) -> Any:
             """Place a raw strategy order (OTO, OCO or OTOCO) from caller-supplied sub-orders. This is the low-level escape hatch; normally use place_bracket_order for an entry + TP + SL bracket. Use this tool when you need OCO-only, a TRAILING_STOP_MARKET leg (activationPrice / callbackRate), a BBO-pegged leg (pegPriceType with price "0"), or custom first*/second* trigger wiring.
 
+ENDPOINT AND AUTH
+- Hits POST /fapi/v3/placeStrategyOrder (weight 50). Required args: account_id, strategy_type, sub_orders. Signed endpoint: account_id is required (EIP-712).
+
 ARGUMENTS
 - account_id: configured account id.
 - strategy_type: "OTO", "OCO" or "OTOCO". Cardinality: OTO and OCO require exactly 2 sub-orders; OTOCO requires exactly 3.
@@ -626,6 +631,9 @@ ARGUMENTS
 - strategy_type: "OTO", "OCO" or "OTOCO".
 - sub_orders: list of dicts to update (max 2 for OTO/OCO, max 3 for OTOCO). Each sub-order MUST include strategySubId, securityType, symbol, side and type. Optional fields: positionSide, quantity, price, stopPrice, timeInForce, workingType, reduceOnly, closePosition, priceProtect, activationPrice, callbackRate. Only include the fields you want to change.
 
+ENDPOINT AND AUTH
+- Hits POST /fapi/v3/updateStrategyOrder (weight 50). Signed endpoint: account_id is required (EIP-712).
+
 NOTES
 - Weight 50 per call. Do not poll in a loop.
 - An HTTP 200 response is NOT automatically success: read failureCode per result item. A non-zero failureCode rejects that sub-order update and this tool raises with the code and failureReason.
@@ -648,6 +656,9 @@ ARGUMENTS
 - strategy_type: "OTO", "OCO" or "OTOCO", mandatory.
 - strategy_id: int or omit; mutually exclusive with client_strategy_id.
 - client_strategy_id: string or omit; mutually exclusive with strategy_id.
+
+ENDPOINT AND AUTH
+- Hits GET /fapi/v3/strategyOpenOrder (weight 5). Signed endpoint: account_id is required (EIP-712).
 
 Weight 5 per call. An HTTP 200 is not the same as a filled order: check each sub-order's status."""
             return t.get_strategy_open_order(
@@ -673,6 +684,9 @@ ARGUMENTS
 - client_strategy_id: string or omit; mutually exclusive with strategy_id.
 - start_time / end_time: optional epoch milliseconds.
 - limit: int, default 500, max 1000.
+
+ENDPOINT AND AUTH
+- Hits GET /fapi/v3/strategyHistoryOrder (weight 5). Signed endpoint: account_id is required (EIP-712).
 
 Maximum lookback is 90 days: data older than 90 days cannot be queried. Weight 5 per call."""
             return t.get_strategy_history_order(
@@ -700,7 +714,7 @@ Optional:
 
 IMPORTANT
 - This changes state: confirm with the user before calling.
-- Weight 1 per call. Signed (EIP-712).
+- Hits POST /fapi/v3/noop (weight 1). Signed endpoint: account_id is required (EIP-712).
 - Response is {"code":200,"msg":"success"} on acceptance, but acceptance does not mean a queued transaction was actually cancelled.
 
 EXAMPLE
@@ -718,8 +732,8 @@ No other arguments.
 
 IMPORTANT
 - Read-only, does not change state.
-- Weight 30 per call: it is relatively expensive, so do NOT poll it in a tight loop. Query it once when you need to know the current mode.
-- Signed (EIP-712). Response shape: {"multiAssetsMargin": true} (true means Multi-Assets Mode, false means Single-Asset Mode).
+- Hits GET /fapi/v3/multiAssetsMargin (weight 30). Signed endpoint: account_id is required (EIP-712). Weight 30 per call: it is relatively expensive, so do NOT poll it in a tight loop. Query it once when you need to know the current mode.
+- Response shape: {"multiAssetsMargin": true} (true means Multi-Assets Mode, false means Single-Asset Mode).
 
 EXAMPLE
 - get_multi_assets_mode(account_id="main") before deciding whether asset_exchange is usable."""
@@ -737,7 +751,7 @@ No other arguments.
 
 IMPORTANT
 - STATE-CHANGING and ACCOUNT-WIDE: affects EVERY symbol on the account. Confirm with the user BEFORE calling.
-- Weight 1 per call. Signed (EIP-712).
+- Hits POST /fapi/v3/multiAssetsMargin (weight 1). Signed endpoint: account_id is required (EIP-712).
 - Response is {"code":200,"msg":"success"} on acceptance.
 - You can read the current mode first with get_multi_assets_mode (note that call costs weight 30).
 - Multi-Assets Mode is a prerequisite for asset_exchange; in Single-Asset Mode asset_exchange fails with error -4212.
@@ -758,7 +772,7 @@ No business parameters are sent.
 IMPORTANT
 - STATE-CHANGING: confirm with the user before calling.
 - Only valid in Multi-Assets Mode. Check with get_multi_assets_mode first if unsure (that call costs weight 30). Otherwise expect -4212.
-- Weight 1 per call. Signed (EIP-712).
+- Hits POST /fapi/v3/assetExchange (weight 1). Signed endpoint: account_id is required (EIP-712).
 - If NO exchange takes place, the API returns an EMPTY response body. This client tolerates an empty body and returns {} in that case: an empty/{} response means no exchange happened, NOT an error. A completed exchange returns a body like {"accountId":..,"asset":"USDT","balance":"100.50","updateTime":..}.
 
 EXAMPLE
@@ -789,7 +803,7 @@ Optional:
 IMPORTANT
 - STATE-CHANGING: confirm with the user before calling.
 - Isolated positions only.
-- Weight 1 per call. Signed (EIP-712).
+- Hits POST /fapi/v3/positionMargin (weight 1). Signed endpoint: account_id is required (EIP-712).
 - Response shape: {"amount":100.0,"code":200,"msg":"Successfully modify position margin.","type":1}.
 - To review past margin changes use get_position_margin_history.
 
@@ -821,7 +835,7 @@ Optional:
 
 IMPORTANT
 - Read-only, does not change state.
-- Weight 1 per call. Signed (EIP-712).
+- Hits GET /fapi/v3/positionMargin/history (weight 1). Signed endpoint: account_id is required (EIP-712).
 
 EXAMPLE
 - get_position_margin_history(account_id="main", symbol="BTCUSDT", type=1, limit=100)."""
@@ -860,7 +874,7 @@ IMPORTANT
 - A successful modification RESETS the order's time priority: it moves to the back of the queue at the same price level, even if you changed only the quantity.
 - This endpoint CANNOT change workingType, priceProtect or stopPrice. To change those on a conditional (STOP / TAKE_PROFIT) order, cancel it with cancel_order and create it again with create_order, or, for bracket strategy legs, use update_strategy_order.
 - Maximum 10000 modifications per order; beyond that the API rejects further amends.
-- Weight 1 per call. Signed (EIP-712).
+- Hits PUT /fapi/v3/order (weight 1). Signed endpoint: account_id is required (EIP-712).
 
 EXAMPLE
 - modify_order(account_id="main", symbol="BTCUSDT", order_id=12345, quantity=0.02, price=48000)."""
@@ -884,8 +898,7 @@ Optional:
 
 IMPORTANT
 - Read-only, does not change state.
-- Weight 5 per call.
-- Signed (EIP-712).
+- Hits GET /fapi/v3/adlQuantile (weight 5). Signed endpoint: account_id is required (EIP-712).
 - Response is a list of {symbol, adlQuantile:{LONG:n, SHORT:n, BOTH:n}} (or LONG/SHORT/HEDGE keys for cross-margined hedge mode), with each value 0..4.
 
 EXAMPLE
@@ -914,8 +927,8 @@ Optional:
 
 IMPORTANT
 - Read-only, does not change state.
-- Weight 20 WITH a symbol, 50 WITHOUT a symbol. Pass a symbol to stay cheap, and do not poll in a tight loop.
-- Signed (EIP-712).
+- Hits GET /fapi/v3/forceOrders (weight 20 with symbol, 50 without symbol). Pass a symbol to stay cheap, and do not poll in a tight loop.
+- Signed endpoint: account_id is required (EIP-712).
 
 EXAMPLE
 - get_force_orders(account_id="main", symbol="BTCUSDT", auto_close_type="LIQUIDATION", limit=50)."""
@@ -934,8 +947,7 @@ Mandatory:
 No account_id.
 
 IMPORTANT
-- Public endpoint: no signature, no account_id.
-- Weight 50 per call: expensive, do NOT poll it in a loop.
+- Hits GET /fapi/v3/remainingOpenableNotionalValue (weight 50). Public endpoint: no signature, no account_id. Weight 50 per call: expensive, do NOT poll it in a loop.
 - The result is the remaining cap of the leverage tier the given leverage falls into. Response shape: {"remainingOpenableNotionalValue":"200000"}; a value of "-1" means there is NO limit.
 - The API returns error -4028 INVALID_LEVERAGE when leverage <= 0 or above the highest configured tier.
 
@@ -945,7 +957,7 @@ EXAMPLE
 
         @self.mcp.tool
         def get_server_info() -> Dict[str, Any]:
-            """MCP service info, configured account count, tool list"""
+            """Return local MCP server metadata: server_name, version, configured account count and ids, supported markets (futures and spot) and total_tools registered. This is a local introspection tool and calls no exchange endpoint, so it is public (no account_id required, never signed) and has no API weight. Required args: none. Gotcha: it does not make network calls or validate exchange connectivity."""
             accounts = self.config_manager.list_accounts()
             return {
                 "server_name": "aster-mcp",

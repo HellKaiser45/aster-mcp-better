@@ -89,14 +89,18 @@ def test_url_encoding_happens():
 def test_nonces_strictly_increasing_same_millisecond(monkeypatch):
     monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
     signer = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
-    nonces = [signer.next_nonce() for _ in range(5)]
+    nonces = []
+    for _ in range(5):
+        signer.sign_params({"symbol": "ASTERUSDT"})
+        nonces.append(signer.last_nonce)
     assert all(b > a for a, b in zip(nonces, nonces[1:]))
 
 
 def test_nonces_are_microsecond_timestamps(monkeypatch):
     monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
     signer = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
-    nonce = signer.next_nonce()
+    signer.sign_params({"symbol": "ASTERUSDT"})
+    nonce = signer.last_nonce
     assert str(nonce).startswith("1700000000123")
 
 

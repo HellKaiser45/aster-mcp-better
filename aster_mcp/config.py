@@ -28,6 +28,7 @@ class ConfigManager:
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self._cipher = Fernet(self._get_encryption_key())
         self._config = self._load_config()
+        self._config_stat = self._config_stat_now()
 
     def _get_encryption_key(self) -> bytes:
         if self.key_file.exists():
@@ -61,6 +62,23 @@ class ConfigManager:
         with open(self.config_file, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         os.chmod(self.config_file, 0o600)
+        self._config_stat = self._config_stat_now()
+
+    def _config_stat_now(self) -> Optional[tuple]:
+        try:
+            st = os.stat(self.config_file)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def reload_if_changed(self) -> bool:
+        """Reload config.json when its mtime or size changed since the last load."""
+        stat = self._config_stat_now()
+        if stat is None or stat == self._config_stat:
+            return False
+        self._config = self._load_config()
+        self._config_stat = self._config_stat_now()
+        return True
 
     def encrypt_value(self, value: str) -> str:
         return self._cipher.encrypt(value.encode()).decode()

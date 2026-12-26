@@ -93,6 +93,8 @@ class AsterMCPTools:
         self.config_manager = config_manager
         self._client_cache: Dict[str, AsterClientV3] = {}
         self._spot_client_cache: Dict[str, AsterSpotClientV3] = {}
+        self._public_futures_cache: Dict[str, AsterClientV3] = {}
+        self._public_spot_cache: Dict[str, AsterSpotClientV3] = {}
 
     def _v3_credentials(self, account_id: str) -> Dict[str, Any]:
         acc = self.config_manager.get_account(account_id)
@@ -105,8 +107,14 @@ class AsterMCPTools:
             raise _migration_error(account_id)
         return acc
 
+    def _maybe_reload_config(self) -> None:
+        reload = getattr(self.config_manager, "reload_if_changed", None)
+        if reload is not None and reload():
+            self.clear_cache()
+
     def _get_client(self, account_id: str) -> AsterClientV3:
         """Return the futures V3 client for an account."""
+        self._maybe_reload_config()
         if account_id not in self._client_cache:
             acc = self._v3_credentials(account_id)
             base_url = acc.get("base_url", FUTURES_BASE_URL)
@@ -120,6 +128,7 @@ class AsterMCPTools:
 
     def _get_spot_client(self, account_id: str) -> AsterSpotClientV3:
         """Return the spot V3 client for an account (same credentials as futures)."""
+        self._maybe_reload_config()
         if account_id not in self._spot_client_cache:
             acc = self._v3_credentials(account_id)
             base = acc.get("base_url", FUTURES_BASE_URL)
@@ -134,13 +143,23 @@ class AsterMCPTools:
     def clear_cache(self) -> None:
         self._client_cache.clear()
         self._spot_client_cache.clear()
+        self._public_futures_cache.clear()
+        self._public_spot_cache.clear()
 
     # ---------- Public market data (no credentials, never signs) ----------
     def _public_futures(self, base_url: str = FUTURES_BASE_URL) -> AsterClientV3:
-        return AsterClientV3("", "", "", base_url)
+        client = self._public_futures_cache.get(base_url)
+        if client is None:
+            client = AsterClientV3("", "", "", base_url)
+            self._public_futures_cache[base_url] = client
+        return client
 
-    def _public_spot(self) -> AsterSpotClientV3:
-        return AsterSpotClientV3("", "", "", SPOT_BASE_URL)
+    def _public_spot(self, base_url: str = SPOT_BASE_URL) -> AsterSpotClientV3:
+        client = self._public_spot_cache.get(base_url)
+        if client is None:
+            client = AsterSpotClientV3("", "", "", base_url)
+            self._public_spot_cache[base_url] = client
+        return client
 
     def ping(self) -> Dict[str, Any]:
         """No account required; tests connectivity using a configured base_url if present"""
@@ -253,7 +272,7 @@ class AsterMCPTools:
     ) -> Any:
         """Leverage bracket"""
         s = _norm_symbol(symbol) if symbol else None
-        return self._get_client(account_id).get_leverage_bracket(s)
+        return self._get_client(account_id).get_leverage_brackets(s)
 
     # ---------- Order settings ----------
     def get_position_side_dual(self, account_id: str) -> Any:
@@ -264,15 +283,9 @@ class AsterMCPTools:
         """Enable (True) or disable (False) hedge mode"""
         return self._get_client(account_id).set_position_side_dual(dual_side_position)
 
-    def set_stp_mode(
-        self,
-        account_id: str,
-        stp_mode: str,
-        symbol: Optional[str] = None,
-    ) -> Any:
-        """Set the self-trade prevention mode"""
-        s = _norm_symbol(symbol) if symbol else None
-        return self._get_client(account_id).set_stp_mode(symbol=s, stp_mode=stp_mode)
+    def set_stp_mode(self, account_id: str, stp_mode: str) -> Any:
+        """Set the account-wide self-trade prevention mode"""
+        return self._get_client(account_id).set_stp_mode(stp_mode=stp_mode)
 
     def get_stp_mode(self, account_id: str) -> Any:
         """Query the self-trade prevention mode"""

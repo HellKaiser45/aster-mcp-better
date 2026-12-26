@@ -210,13 +210,6 @@ def test_get_leverage_brackets_plural_path():
     assert urllib.parse.urlparse(url).path.endswith("/fapi/v3/leverageBrackets")
 
 
-def test_get_leverage_bracket_alias_same_plural_path():
-    client = _make_client()
-    client.get_leverage_bracket()
-    _method, url, _payload, _headers = client.session.captured[0]
-    assert urllib.parse.urlparse(url).path.endswith("/fapi/v3/leverageBrackets")
-
-
 def test_place_batch_orders_sends_json_array_string():
     client = _make_client()
     signed = _spy_signed(client)

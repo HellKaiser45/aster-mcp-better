@@ -240,12 +240,12 @@ def test_asset_exchange_empty_body_returns_empty_dict():
 def test_noop_without_argument_reuses_last_nonce():
     c = _make_client()
     c.get_account_info()
-    prior_nonce = c.last_nonce
+    prior_nonce = c._signer.last_nonce
     assert prior_nonce is not None
     c.noop()
     values = _signed_params(c.session.captured[1][2])
     assert values["nonce"] == str(prior_nonce)
-    assert c.last_nonce == prior_nonce
+    assert c._signer.last_nonce == prior_nonce
 
 
 def test_last_nonce_none_on_fresh_signer():
