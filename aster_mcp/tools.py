@@ -31,6 +31,61 @@ def _migration_error(account_id: str) -> ValueError:
     )
 
 
+_STRATEGY_TYPES = ("OTO", "OCO", "OTOCO")
+
+
+def _validate_strategy_type(strategy_type: str) -> str:
+    st = strategy_type.upper()
+    if st not in _STRATEGY_TYPES:
+        raise ValueError(
+            f"strategy_type must be one of {', '.join(_STRATEGY_TYPES)}; "
+            f"got {strategy_type!r}"
+        )
+    return st
+
+
+def _require_single_strategy_selector(
+    strategy_id: Optional[int], client_strategy_id: Optional[str]
+) -> None:
+    has_id = strategy_id is not None
+    has_client = bool(client_strategy_id)
+    if has_id and has_client:
+        raise ValueError(
+            "Provide exactly one of strategy_id or client_strategy_id, not both"
+        )
+    if not has_id and not has_client:
+        raise ValueError(
+            "Provide exactly one of strategy_id or client_strategy_id"
+        )
+
+
+def _check_strategy_failure(response: Any, action: str) -> None:
+    """Raise when a strategy-order response carries a non-zero failureCode.
+
+    placeStrategyOrder/updateStrategyOrder can return HTTP 200 with a non-zero
+    failureCode in the body, so the parsed JSON must be inspected rather than
+    relying on the HTTP status.
+    """
+    items = response if isinstance(response, list) else [response]
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        code = item.get("failureCode")
+        if code is None or code == "":
+            continue
+        try:
+            code_int: Optional[int] = int(code)
+        except (TypeError, ValueError):
+            code_int = None
+        if code_int == 0:
+            continue
+        reason = item.get("failureReason") or item.get("msg") or ""
+        suffix = f" failureReason={reason}" if reason else ""
+        raise RuntimeError(
+            f"Strategy order {action} failed: failureCode={code}{suffix}"
+        )
+
+
 class AsterMCPTools:
     """Aster MCP tool collection"""
 
@@ -411,6 +466,238 @@ class AsterMCPTools:
             chase_offset=chase_offset,
             max_chase_offset=max_chase_offset,
             query=query,
+        )
+
+    # ---------- Strategy (bracket) orders ----------
+    def place_bracket_order(
+        self,
+        account_id: str,
+        symbol: str,
+        side: str,
+        quantity: float,
+        entry_type: str,
+        price: Optional[float] = None,
+        take_profit_price: Optional[float] = None,
+        stop_loss_price: Optional[float] = None,
+        position_side: Optional[str] = None,
+        working_type: str = "MARK_PRICE",
+        price_protect: bool = True,
+        time_in_force: str = "GTC",
+        reduce_only: bool = False,
+        client_strategy_id: Optional[str] = None,
+        entry_client_order_id: Optional[str] = None,
+    ) -> Any:
+        """Place a bracket strategy order (entry + optional TP + optional SL)."""
+        s = _norm_symbol(symbol)
+        side_u = side.upper()
+        if side_u not in ("BUY", "SELL"):
+            raise ValueError(f"side must be BUY or SELL; got {side!r}")
+        entry_u = entry_type.upper()
+        if entry_u not in ("LIMIT", "MARKET"):
+            raise ValueError(
+                f"entry_type must be LIMIT or MARKET; got {entry_type!r}"
+            )
+        if take_profit_price is None and stop_loss_price is None:
+            raise ValueError(
+                "At least one of take_profit_price or stop_loss_price is "
+                "required for a bracket order"
+            )
+        if entry_u == "LIMIT":
+            if price is None:
+                raise ValueError("price is required when entry_type is LIMIT")
+            tif = time_in_force.upper()
+            if tif in ("IOC", "FOK"):
+                raise ValueError(
+                    "time_in_force IOC and FOK are not supported for strategy "
+                    "orders; use GTC, GTX or HIDDEN"
+                )
+            if tif not in ("GTC", "GTX", "HIDDEN"):
+                raise ValueError(
+                    f"time_in_force must be GTC, GTX or HIDDEN; got {time_in_force!r}"
+                )
+        wt = working_type.upper()
+        if wt not in ("MARK_PRICE", "CONTRACT_PRICE"):
+            raise ValueError(
+                f"working_type must be MARK_PRICE or CONTRACT_PRICE; got {working_type!r}"
+            )
+
+        security_type = "USDT_FUTURES"
+        exit_side = "SELL" if side_u == "BUY" else "BUY"
+
+        entry_leg: Dict[str, Any] = {
+            "strategySubId": "1",
+            "securityType": security_type,
+            "symbol": s,
+            "side": side_u,
+            "type": entry_u,
+            "quantity": str(quantity),
+            "firstDrivenId": "1",
+            "firstDrivenOn": "FILLED",
+            "firstTrigger": "PLACE_ORDER",
+        }
+        if position_side:
+            entry_leg["positionSide"] = position_side.upper()
+        if entry_u == "LIMIT":
+            entry_leg["price"] = str(price)
+            entry_leg["timeInForce"] = time_in_force.upper()
+        if reduce_only:
+            entry_leg["reduceOnly"] = "true"
+        if entry_client_order_id:
+            entry_leg["clientOrderId"] = entry_client_order_id
+
+        legs: List[Dict[str, Any]] = [entry_leg]
+        next_id = 2
+
+        def _exit_leg(leg_type: str, trigger_price: float) -> Dict[str, Any]:
+            leg: Dict[str, Any] = {
+                "strategySubId": str(next_id),
+                "securityType": security_type,
+                "symbol": s,
+                "side": exit_side,
+                "type": leg_type,
+                "stopPrice": str(trigger_price),
+                "closePosition": "true",
+                "workingType": wt,
+                "priceProtect": "true" if price_protect else "false",
+            }
+            if position_side:
+                leg["positionSide"] = position_side.upper()
+            return leg
+
+        if take_profit_price is not None:
+            legs.append(_exit_leg("TAKE_PROFIT_MARKET", take_profit_price))
+            next_id += 1
+        if stop_loss_price is not None:
+            legs.append(_exit_leg("STOP_MARKET", stop_loss_price))
+            next_id += 1
+
+        both = take_profit_price is not None and stop_loss_price is not None
+        strategy_type = "OTOCO" if both else "OTO"
+        response = self._get_client(account_id).place_strategy_order(
+            strategy_type=strategy_type,
+            sub_orders=legs,
+            client_strategy_id=client_strategy_id,
+        )
+        _check_strategy_failure(response, "place")
+        return response
+
+    def place_strategy_order(
+        self,
+        account_id: str,
+        strategy_type: str,
+        sub_orders: List[Dict[str, Any]],
+        client_strategy_id: Optional[str] = None,
+    ) -> Any:
+        """Place a raw strategy order (OTO/OCO/OTOCO) from caller-supplied legs."""
+        st = _validate_strategy_type(strategy_type)
+        if not isinstance(sub_orders, list) or not sub_orders:
+            raise ValueError("sub_orders must be a non-empty list of order dicts")
+        expected = {"OTO": 2, "OCO": 2, "OTOCO": 3}[st]
+        if len(sub_orders) != expected:
+            raise ValueError(
+                f"strategy_type {st} requires exactly {expected} sub_orders; "
+                f"got {len(sub_orders)}"
+            )
+        required = ("securityType", "symbol", "side", "type", "strategySubId")
+        for idx, order in enumerate(sub_orders):
+            if not isinstance(order, dict):
+                raise ValueError(f"sub_orders[{idx}] must be a dict")
+            missing = [f for f in required if not order.get(f)]
+            if missing:
+                raise ValueError(
+                    f"sub_orders[{idx}] is missing mandatory field(s): "
+                    f"{', '.join(missing)}"
+                )
+            expected_sub_id = str(idx + 1)
+            if str(order.get("strategySubId")) != expected_sub_id:
+                raise ValueError(
+                    f"sub_orders[{idx}].strategySubId must be {expected_sub_id!r} "
+                    f"(sequential, matching array position); "
+                    f"got {order.get('strategySubId')!r}"
+                )
+        response = self._get_client(account_id).place_strategy_order(
+            strategy_type=st,
+            sub_orders=sub_orders,
+            client_strategy_id=client_strategy_id,
+        )
+        _check_strategy_failure(response, "place")
+        return response
+
+    def update_strategy_order(
+        self,
+        account_id: str,
+        strategy_id: int,
+        strategy_type: str,
+        sub_orders: List[Dict[str, Any]],
+    ) -> Any:
+        """Update one or more sub-orders of an existing strategy order."""
+        st = _validate_strategy_type(strategy_type)
+        if strategy_id is None:
+            raise ValueError("strategy_id is mandatory for update_strategy_order")
+        if not isinstance(sub_orders, list) or not sub_orders:
+            raise ValueError("sub_orders must be a non-empty list of order dicts")
+        max_items = 3 if st == "OTOCO" else 2
+        if len(sub_orders) > max_items:
+            raise ValueError(
+                f"strategy_type {st} accepts at most {max_items} sub_orders; "
+                f"got {len(sub_orders)}"
+            )
+        required = ("strategySubId", "securityType", "symbol", "side", "type")
+        for idx, order in enumerate(sub_orders):
+            if not isinstance(order, dict):
+                raise ValueError(f"sub_orders[{idx}] must be a dict")
+            missing = [f for f in required if not order.get(f)]
+            if missing:
+                raise ValueError(
+                    f"sub_orders[{idx}] is missing mandatory field(s): "
+                    f"{', '.join(missing)}"
+                )
+        response = self._get_client(account_id).update_strategy_order(
+            strategy_id=strategy_id,
+            strategy_type=st,
+            sub_orders=sub_orders,
+        )
+        _check_strategy_failure(response, "update")
+        return response
+
+    def get_strategy_open_order(
+        self,
+        account_id: str,
+        strategy_type: str,
+        strategy_id: Optional[int] = None,
+        client_strategy_id: Optional[str] = None,
+    ) -> Any:
+        """Query a current open strategy order by strategyId or clientStrategyId."""
+        st = _validate_strategy_type(strategy_type)
+        _require_single_strategy_selector(strategy_id, client_strategy_id)
+        return self._get_client(account_id).get_strategy_open_order(
+            strategy_type=st,
+            strategy_id=strategy_id,
+            client_strategy_id=client_strategy_id,
+        )
+
+    def get_strategy_history_order(
+        self,
+        account_id: str,
+        strategy_type: str,
+        strategy_id: Optional[int] = None,
+        client_strategy_id: Optional[str] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 500,
+    ) -> Any:
+        """Query historical strategy orders (90-day maximum lookback)."""
+        st = _validate_strategy_type(strategy_type)
+        _require_single_strategy_selector(strategy_id, client_strategy_id)
+        if limit > 1000:
+            raise ValueError("limit must be <= 1000 for get_strategy_history_order")
+        return self._get_client(account_id).get_strategy_history_order(
+            strategy_type=st,
+            strategy_id=strategy_id,
+            client_strategy_id=client_strategy_id,
+            start_time=start_time,
+            end_time=end_time,
+            limit=limit,
         )
 
     # ---------- Leverage and transfer ----------

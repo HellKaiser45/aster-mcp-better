@@ -506,6 +506,160 @@ class SimpleAsterMCPServer:
             return t.get_spot_open_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
+        def place_bracket_order(
+            account_id: str,
+            symbol: str,
+            side: str,
+            quantity: float,
+            entry_type: str,
+            price: Optional[float] = None,
+            take_profit_price: Optional[float] = None,
+            stop_loss_price: Optional[float] = None,
+            position_side: Optional[str] = None,
+            working_type: str = "MARK_PRICE",
+            price_protect: bool = True,
+            time_in_force: str = "GTC",
+            reduce_only: bool = False,
+            client_strategy_id: Optional[str] = None,
+            entry_client_order_id: Optional[str] = None,
+        ) -> Any:
+            """Place a bracket strategy order: one entry order plus an optional take-profit and an optional stop-loss that are spawned automatically when the entry fills. This is the tool an AI agent should normally use to open a position with attached TP/SL. If you need OCO-only, a trailing-stop leg, a BBO-pegged leg, or custom trigger wiring, use place_strategy_order instead.
+
+HOW IT WORKS
+- The entry is sub-order 1 (firstDrivenId "1", firstDrivenOn "FILLED", firstTrigger "PLACE_ORDER"). The exit legs are placed only after the entry fills. TP and SL are NOT live until the entry fills, so do not poll for them before the entry has filled.
+- If both take_profit_price and stop_loss_price are given, the strategy is OTOCO with 3 legs (entry, TP, SL). Legs 2 and 3 are one-cancels-the-other: when one exit fills or is cancelled, the other is cancelled automatically. The custom trigger fields secondDrivenId / secondDrivenOn / secondTrigger are intentionally left unset, relying on OTOCO's built-in one-cancels-the-other semantics; if you need different wiring use place_strategy_order.
+- If only one of take_profit_price / stop_loss_price is given, the strategy is OTO with 2 legs.
+- Exit legs are always the opposite side of the entry (SELL exits for a BUY entry, BUY exits for a SELL entry), use TAKE_PROFIT_MARKET / STOP_MARKET with stopPrice equal to the price you pass, and set closePosition "true". Because closePosition is true there is NO quantity on the exit legs: closePosition=true closes the WHOLE position when triggered (not just the entry quantity). Do not send quantity with closePosition.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+- symbol: trading pair, e.g. BTCUSDT (BTC/USDT is also accepted).
+- side: "BUY" or "SELL".
+- quantity: entry order quantity in the base asset.
+- entry_type: "LIMIT" or "MARKET".
+- At least one of take_profit_price / stop_loss_price.
+Optional:
+- price: limit price; required when entry_type is "LIMIT" (must be omitted for MARKET).
+- take_profit_price / stop_loss_price: trigger price for the exit legs.
+- position_side: "BOTH", "LONG" or "SHORT"; omit in one-way mode.
+- working_type: "MARK_PRICE" (default) or "CONTRACT_PRICE" for the exit legs. working_type="MARK_PRICE" together with price_protect=True is the recommended default because it survives wick-through-last-price stops.
+- price_protect: bool, default True. When true, a stop/TP leg only triggers if the difference between mark price and last (contract) price is within the symbol's triggerProtect band from exchangeInfo; outside that band the trigger is deferred. price_protect only acts within that band.
+- time_in_force: "GTC" (default), "GTX" or "HIDDEN" for LIMIT entries. IOC and FOK are NOT supported and are rejected.
+- reduce_only: bool, default False; applied to the entry leg.
+- client_strategy_id: optional client-assigned strategy id returned on the order.
+- entry_client_order_id: optional clientOrderId for the entry leg.
+
+RATE LIMIT AND RESPONSE
+- Weight 50 per call (same for update_strategy_order). Queries (get_strategy_open_order / get_strategy_history_order) cost weight 5. Do not poll in a tight loop given the weight-50 cost.
+- An HTTP 200 response is NOT automatically success: read failureCode in the returned JSON. A non-zero failureCode (for example -4142, an exit leg that would trigger immediately) means the strategy was rejected; this tool raises an error with the code and failureReason instead of returning a silent success.
+
+HOW TO VERIFY
+- After placing, call get_strategy_open_order with the strategyType returned here plus the strategyId or clientStrategyId returned by the place call."""
+            return t.place_bracket_order(
+                account_id, symbol, side, quantity, entry_type, price,
+                take_profit_price, stop_loss_price, position_side, working_type,
+                price_protect, time_in_force, reduce_only, client_strategy_id,
+                entry_client_order_id,
+            )
+
+        @self.mcp.tool
+        def place_strategy_order(
+            account_id: str,
+            strategy_type: str,
+            sub_orders: List[Dict[str, Any]],
+            client_strategy_id: Optional[str] = None,
+        ) -> Any:
+            """Place a raw strategy order (OTO, OCO or OTOCO) from caller-supplied sub-orders. This is the low-level escape hatch; normally use place_bracket_order for an entry + TP + SL bracket. Use this tool when you need OCO-only, a TRAILING_STOP_MARKET leg (activationPrice / callbackRate), a BBO-pegged leg (pegPriceType with price "0"), or custom first*/second* trigger wiring.
+
+ARGUMENTS
+- account_id: configured account id.
+- strategy_type: "OTO", "OCO" or "OTOCO". Cardinality: OTO and OCO require exactly 2 sub-orders; OTOCO requires exactly 3.
+- sub_orders: list of dicts, each using the spec camelCase field names. Every sub-order MUST contain securityType, symbol, side, type and strategySubId, and strategySubId must be sequential starting at "1" and matching its array position. Other allowed fields: positionSide, quantity, price, stopPrice, pegPriceType, timeInForce, workingType, reduceOnly, closePosition, priceProtect, clientOrderId, activationPrice, callbackRate, and the trigger wiring fields firstDrivenId / firstDrivenOn / firstTrigger / secondDrivenId / secondDrivenOn / secondTrigger.
+  - securityType: e.g. "USDT_FUTURES".
+  - type: LIMIT, MARKET, STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET or TRAILING_STOP_MARKET.
+  - When closePosition is "true", do not send quantity.
+  - When pegPriceType is set, send price as "0".
+- client_strategy_id: optional client-assigned strategy id.
+
+NOTES
+- Weight 50 per call. Do not poll in a loop.
+- An HTTP 200 response is NOT automatically success: read failureCode in the returned JSON; a non-zero failureCode (e.g. -4142) rejects the strategy and this tool raises with the code and failureReason.
+- To verify afterwards, call get_strategy_open_order with the returned strategyId / clientStrategyId."""
+            return t.place_strategy_order(
+                account_id, strategy_type, sub_orders, client_strategy_id
+            )
+
+        @self.mcp.tool
+        def update_strategy_order(
+            account_id: str,
+            strategy_id: int,
+            strategy_type: str,
+            sub_orders: List[Dict[str, Any]],
+        ) -> Any:
+            """Update one or more sub-orders of an existing strategy order in place. Returns a list with one result per updated sub-order. This is the ONLY way to change workingType, priceProtect or stopPrice on an existing bracket leg in place: the plain PUT /fapi/v3/order endpoint supports LIMIT orders only and cannot modify those fields.
+
+ARGUMENTS
+- account_id: configured account id.
+- strategy_id: int, mandatory (the strategy order id to update).
+- strategy_type: "OTO", "OCO" or "OTOCO".
+- sub_orders: list of dicts to update (max 2 for OTO/OCO, max 3 for OTOCO). Each sub-order MUST include strategySubId, securityType, symbol, side and type. Optional fields: positionSide, quantity, price, stopPrice, timeInForce, workingType, reduceOnly, closePosition, priceProtect, activationPrice, callbackRate. Only include the fields you want to change.
+
+NOTES
+- Weight 50 per call. Do not poll in a loop.
+- An HTTP 200 response is NOT automatically success: read failureCode per result item. A non-zero failureCode rejects that sub-order update and this tool raises with the code and failureReason.
+- Verify with get_strategy_open_order afterwards."""
+            return t.update_strategy_order(
+                account_id, strategy_id, strategy_type, sub_orders
+            )
+
+        @self.mcp.tool
+        def get_strategy_open_order(
+            account_id: str,
+            strategy_type: str,
+            strategy_id: Optional[int] = None,
+            client_strategy_id: Optional[str] = None,
+        ) -> Any:
+            """Query a current open strategy order (a working OTO/OCO/OTOCO bracket). Provide strategy_type plus exactly one of strategy_id or client_strategy_id (mutually exclusive: sending both or neither is rejected). Returns the strategy and its subOrders (status, prices, trigger state). Use this to verify a place or update call using the strategyId / clientStrategyId it returned.
+
+ARGUMENTS
+- account_id: configured account id.
+- strategy_type: "OTO", "OCO" or "OTOCO", mandatory.
+- strategy_id: int or omit; mutually exclusive with client_strategy_id.
+- client_strategy_id: string or omit; mutually exclusive with strategy_id.
+
+Weight 5 per call. An HTTP 200 is not the same as a filled order: check each sub-order's status."""
+            return t.get_strategy_open_order(
+                account_id, strategy_type, strategy_id, client_strategy_id
+            )
+
+        @self.mcp.tool
+        def get_strategy_history_order(
+            account_id: str,
+            strategy_type: str,
+            strategy_id: Optional[int] = None,
+            client_strategy_id: Optional[str] = None,
+            start_time: Optional[int] = None,
+            end_time: Optional[int] = None,
+            limit: int = 500,
+        ) -> Any:
+            """Query historical (completed, expired or cancelled) strategy orders. Provide strategy_type plus exactly one of strategy_id or client_strategy_id (mutually exclusive: sending both or neither is rejected).
+
+ARGUMENTS
+- account_id: configured account id.
+- strategy_type: "OTO", "OCO" or "OTOCO", mandatory.
+- strategy_id: int or omit; mutually exclusive with client_strategy_id.
+- client_strategy_id: string or omit; mutually exclusive with strategy_id.
+- start_time / end_time: optional epoch milliseconds.
+- limit: int, default 500, max 1000.
+
+Maximum lookback is 90 days: data older than 90 days cannot be queried. Weight 5 per call."""
+            return t.get_strategy_history_order(
+                account_id, strategy_type, strategy_id, client_strategy_id,
+                start_time, end_time, limit,
+            )
+
+        @self.mcp.tool
         def get_server_info() -> Dict[str, Any]:
             """MCP service info, configured account count, tool list"""
             accounts = self.config_manager.list_accounts()

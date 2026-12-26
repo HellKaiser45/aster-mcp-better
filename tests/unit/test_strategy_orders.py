@@ -1,0 +1,486 @@
+"""Unit tests: strategy (bracket) order tools. No network; client is mocked."""
+
+import pytest
+
+from aster_mcp.tools import AsterMCPTools
+
+
+class _ConfigManager:
+    def __init__(self, account):
+        self._account = account
+
+    def get_account(self, account_id):
+        return dict(self._account)
+
+    def list_accounts(self):
+        return {}
+
+
+EIP712_ACCOUNT = {
+    "auth_type": "eip712",
+    "user": "0x" + "aa" * 20,
+    "signer": "0x" + "bb" * 20,
+    "private_key": "0x" + "11" * 32,
+    "base_url": "https://fapi.asterdex.com",
+}
+
+
+class _FakeClient:
+    def __init__(self, response=None):
+        self.calls = []
+        if response is None:
+            response = {"strategyId": 123, "clientStrategyId": "cs1", "failureCode": 0}
+        self.response = response
+
+    def place_strategy_order(self, strategy_type, sub_orders, client_strategy_id=None):
+        self.calls.append(
+            {
+                "method": "place_strategy_order",
+                "strategy_type": strategy_type,
+                "sub_orders": sub_orders,
+                "client_strategy_id": client_strategy_id,
+            }
+        )
+        return self.response
+
+    def update_strategy_order(self, strategy_id, strategy_type, sub_orders):
+        self.calls.append(
+            {
+                "method": "update_strategy_order",
+                "strategy_id": strategy_id,
+                "strategy_type": strategy_type,
+                "sub_orders": sub_orders,
+            }
+        )
+        return self.response
+
+    def get_strategy_open_order(self, strategy_type, strategy_id=None, client_strategy_id=None):
+        self.calls.append(
+            {
+                "method": "get_strategy_open_order",
+                "strategy_type": strategy_type,
+                "strategy_id": strategy_id,
+                "client_strategy_id": client_strategy_id,
+            }
+        )
+        return self.response
+
+    def get_strategy_history_order(
+        self,
+        strategy_type,
+        strategy_id=None,
+        client_strategy_id=None,
+        start_time=None,
+        end_time=None,
+        limit=500,
+    ):
+        self.calls.append(
+            {
+                "method": "get_strategy_history_order",
+                "strategy_type": strategy_type,
+                "strategy_id": strategy_id,
+                "client_strategy_id": client_strategy_id,
+                "start_time": start_time,
+                "end_time": end_time,
+                "limit": limit,
+            }
+        )
+        return self.response
+
+
+def _tools_with_client(fake):
+    tools = AsterMCPTools(_ConfigManager(EIP712_ACCOUNT))
+    tools._get_client = lambda account_id: fake
+    return tools
+
+
+# --- place_bracket_order: OTOCO -------------------------------------------
+
+
+def test_bracket_both_tp_and_sl_builds_otoco_three_legs():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    tools.place_bracket_order(
+        account_id="main",
+        symbol="BTC/USDT",
+        side="BUY",
+        quantity=0.01,
+        entry_type="LIMIT",
+        price=50000,
+        take_profit_price=52000,
+        stop_loss_price=48000,
+        working_type="MARK_PRICE",
+        price_protect=True,
+        client_strategy_id="my_bracket",
+    )
+
+    call = fake.calls[0]
+    assert call["method"] == "place_strategy_order"
+    assert call["strategy_type"] == "OTOCO"
+    assert call["client_strategy_id"] == "my_bracket"
+
+    legs = call["sub_orders"]
+    assert len(legs) == 3
+
+    # Sequential strategySubId + securityType on every leg.
+    for idx, leg in enumerate(legs):
+        assert leg["strategySubId"] == str(idx + 1)
+        assert leg["securityType"] == "USDT_FUTURES"
+        assert leg["symbol"] == "BTCUSDT"
+
+    entry = legs[0]
+    assert entry["type"] == "LIMIT"
+    assert entry["side"] == "BUY"
+    assert entry["quantity"] == "0.01"
+    assert entry["price"] == "50000"
+    assert entry["timeInForce"] == "GTC"
+    assert entry["firstDrivenId"] == "1"
+    assert entry["firstDrivenOn"] == "FILLED"
+    assert entry["firstTrigger"] == "PLACE_ORDER"
+
+    tp = legs[1]
+    assert tp["type"] == "TAKE_PROFIT_MARKET"
+    assert tp["side"] == "SELL"
+    assert tp["stopPrice"] == "52000"
+    assert tp["closePosition"] == "true"
+    assert "quantity" not in tp
+    assert tp["workingType"] == "MARK_PRICE"
+    assert tp["priceProtect"] == "true"
+
+    sl = legs[2]
+    assert sl["type"] == "STOP_MARKET"
+    assert sl["side"] == "SELL"
+    assert sl["stopPrice"] == "48000"
+    assert sl["closePosition"] == "true"
+    assert "quantity" not in sl
+    assert sl["workingType"] == "MARK_PRICE"
+    assert sl["priceProtect"] == "true"
+
+    # Exit legs must not invent second* trigger wiring.
+    for leg in legs[1:]:
+        assert "secondDrivenId" not in leg
+        assert "secondDrivenOn" not in leg
+        assert "secondTrigger" not in leg
+        assert "firstDrivenId" not in leg
+
+
+def test_bracket_sell_entry_exits_are_buy():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    tools.place_bracket_order(
+        account_id="main",
+        symbol="BTCUSDT",
+        side="SELL",
+        quantity=1,
+        entry_type="MARKET",
+        take_profit_price=90,
+        stop_loss_price=110,
+    )
+    legs = fake.calls[0]["sub_orders"]
+    assert legs[0]["side"] == "SELL"
+    assert legs[0]["type"] == "MARKET"
+    assert "price" not in legs[0]
+    assert "timeInForce" not in legs[0]
+    assert legs[1]["side"] == "BUY"
+    assert legs[2]["side"] == "BUY"
+
+
+# --- place_bracket_order: OTO ----------------------------------------------
+
+
+def test_bracket_only_sl_builds_oto_two_legs():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    tools.place_bracket_order(
+        account_id="main",
+        symbol="BTCUSDT",
+        side="BUY",
+        quantity=0.5,
+        entry_type="MARKET",
+        stop_loss_price=40000,
+    )
+    call = fake.calls[0]
+    assert call["strategy_type"] == "OTO"
+    legs = call["sub_orders"]
+    assert len(legs) == 2
+    assert legs[1]["type"] == "STOP_MARKET"
+    assert legs[1]["stopPrice"] == "40000"
+    assert legs[1]["side"] == "SELL"
+    assert "quantity" not in legs[1]
+
+
+def test_bracket_requires_at_least_one_exit_leg():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError):
+        tools.place_bracket_order(
+            account_id="main",
+            symbol="BTCUSDT",
+            side="BUY",
+            quantity=1,
+            entry_type="MARKET",
+        )
+
+
+def test_bracket_limit_requires_price():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError):
+        tools.place_bracket_order(
+            account_id="main",
+            symbol="BTCUSDT",
+            side="BUY",
+            quantity=1,
+            entry_type="LIMIT",
+            stop_loss_price=90,
+        )
+
+
+@pytest.mark.parametrize("tif", ["IOC", "FOK"])
+def test_bracket_rejects_ioc_and_fok(tif):
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError) as exc:
+        tools.place_bracket_order(
+            account_id="main",
+            symbol="BTCUSDT",
+            side="BUY",
+            quantity=1,
+            entry_type="LIMIT",
+            price=100,
+            stop_loss_price=90,
+            time_in_force=tif,
+        )
+    assert tif in str(exc.value)
+
+
+# --- failureCode on HTTP 200 -----------------------------------------------
+
+
+def test_place_failure_code_on_200_raises_with_code():
+    fake = _FakeClient(
+        response={
+            "strategyId": 0,
+            "failureCode": -4142,
+            "failureReason": "exit leg would trigger immediately",
+        }
+    )
+    tools = _tools_with_client(fake)
+    with pytest.raises(RuntimeError) as exc:
+        tools.place_bracket_order(
+            account_id="main",
+            symbol="BTCUSDT",
+            side="BUY",
+            quantity=1,
+            entry_type="MARKET",
+            take_profit_price=90,
+        )
+    assert "-4142" in str(exc.value)
+    assert "trigger immediately" in str(exc.value)
+
+
+def test_update_failure_code_in_list_on_200_raises_with_code():
+    fake = _FakeClient(
+        response=[
+            {"strategyId": 7, "updatedSubOrder": 1, "failureCode": 0},
+            {
+                "strategyId": 7,
+                "updatedSubOrder": 2,
+                "failureCode": -4142,
+                "failureReason": "bad trigger",
+            },
+        ]
+    )
+    tools = _tools_with_client(fake)
+    with pytest.raises(RuntimeError) as exc:
+        tools.update_strategy_order(
+            account_id="main",
+            strategy_id=7,
+            strategy_type="OTO",
+            sub_orders=[
+                {
+                    "strategySubId": "1",
+                    "securityType": "USDT_FUTURES",
+                    "symbol": "BTCUSDT",
+                    "side": "SELL",
+                    "type": "STOP_MARKET",
+                    "stopPrice": "40000",
+                }
+            ],
+        )
+    assert "-4142" in str(exc.value)
+
+
+def test_place_zero_failure_code_string_is_success():
+    fake = _FakeClient(response={"strategyId": 5, "failureCode": "0"})
+    tools = _tools_with_client(fake)
+    resp = tools.place_strategy_order(
+        account_id="main",
+        strategy_type="OTO",
+        sub_orders=[
+            {
+                "strategySubId": "1",
+                "securityType": "USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "side": "BUY",
+                "type": "MARKET",
+            },
+            {
+                "strategySubId": "2",
+                "securityType": "USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "side": "SELL",
+                "type": "STOP_MARKET",
+                "stopPrice": "90",
+            },
+        ],
+    )
+    assert resp["strategyId"] == 5
+
+
+# --- place_strategy_order validation ---------------------------------------
+
+
+def test_place_strategy_order_cardinality_validation():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+
+    two_legs = [
+        {
+            "strategySubId": "1",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "type": "MARKET",
+        },
+        {
+            "strategySubId": "2",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "type": "STOP_MARKET",
+        },
+    ]
+    # OTO with 2 is fine.
+    tools.place_strategy_order("main", "OTO", two_legs)
+    # OTOCO with 2 is rejected.
+    with pytest.raises(ValueError):
+        tools.place_strategy_order("main", "OTOCO", two_legs)
+    # OTO with 3 is rejected.
+    three_legs = two_legs + [
+        {
+            "strategySubId": "3",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "type": "TAKE_PROFIT_MARKET",
+        }
+    ]
+    with pytest.raises(ValueError):
+        tools.place_strategy_order("main", "OTO", three_legs)
+
+
+def test_place_strategy_order_requires_mandatory_fields():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    legs = [
+        {
+            "strategySubId": "1",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "type": "MARKET",
+        },
+        {
+            "strategySubId": "2",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            # missing "type"
+        },
+    ]
+    with pytest.raises(ValueError):
+        tools.place_strategy_order("main", "OTO", legs)
+
+
+def test_place_strategy_order_rejects_non_sequential_sub_ids():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    legs = [
+        {
+            "strategySubId": "1",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "type": "MARKET",
+        },
+        {
+            "strategySubId": "3",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "type": "STOP_MARKET",
+        },
+    ]
+    with pytest.raises(ValueError):
+        tools.place_strategy_order("main", "OTO", legs)
+
+
+def test_place_strategy_order_rejects_unknown_strategy_type():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError):
+        tools.place_strategy_order("main", "BOGUS", [])
+
+
+# --- exactly-one selector validation ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "strategy_id,client_strategy_id",
+    [(None, None), (123, "cs1")],
+)
+def test_get_strategy_open_order_requires_exactly_one_selector(
+    strategy_id, client_strategy_id
+):
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError):
+        tools.get_strategy_open_order(
+            "main", "OTO", strategy_id=strategy_id,
+            client_strategy_id=client_strategy_id,
+        )
+
+
+@pytest.mark.parametrize(
+    "strategy_id,client_strategy_id",
+    [(None, None), (123, "cs1")],
+)
+def test_get_strategy_history_order_requires_exactly_one_selector(
+    strategy_id, client_strategy_id
+):
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError):
+        tools.get_strategy_history_order(
+            "main", "OTO", strategy_id=strategy_id,
+            client_strategy_id=client_strategy_id,
+        )
+
+
+def test_get_strategy_open_order_forwards_selector():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    tools.get_strategy_open_order("main", "OTOCO", client_strategy_id="cs1")
+    call = fake.calls[0]
+    assert call["method"] == "get_strategy_open_order"
+    assert call["strategy_type"] == "OTOCO"
+    assert call["client_strategy_id"] == "cs1"
+    assert call["strategy_id"] is None
+
+
+def test_get_strategy_history_order_rejects_limit_over_1000():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError):
+        tools.get_strategy_history_order("main", "OTO", strategy_id=1, limit=1001)

@@ -545,6 +545,72 @@ class AsterClientV3:
             params["query"] = "true"
         return self._request("POST", "/fapi/v3/updateChase", signed=True, params=params)
 
+    # ---------- strategy (bracket) orders ----------
+    def place_strategy_order(
+        self,
+        strategy_type: str,
+        sub_orders: List[Dict[str, Any]],
+        client_strategy_id: Optional[str] = None,
+    ) -> Any:
+        params: Dict[str, Any] = {
+            "strategyType": strategy_type.upper(),
+            "subOrderList": json.dumps(sub_orders, separators=(",", ":")),
+        }
+        if client_strategy_id:
+            params["clientStrategyId"] = client_strategy_id
+        return self._request("POST", "/fapi/v3/placeStrategyOrder", signed=True, params=params)
+
+    def update_strategy_order(
+        self,
+        strategy_id: int,
+        strategy_type: str,
+        sub_orders: List[Dict[str, Any]],
+    ) -> Any:
+        params: Dict[str, Any] = {
+            "strategyId": str(strategy_id),
+            "strategyType": strategy_type.upper(),
+            "subOrderList": json.dumps(sub_orders, separators=(",", ":")),
+        }
+        return self._request("POST", "/fapi/v3/updateStrategyOrder", signed=True, params=params)
+
+    def get_strategy_open_order(
+        self,
+        strategy_type: str,
+        strategy_id: Optional[int] = None,
+        client_strategy_id: Optional[str] = None,
+    ) -> Any:
+        params: Dict[str, Any] = {"strategyType": strategy_type.upper()}
+        if strategy_id is not None:
+            params["strategyId"] = str(strategy_id)
+        if client_strategy_id:
+            params["clientStrategyId"] = client_strategy_id
+        return self._request("GET", "/fapi/v3/strategyOpenOrder", signed=True, params=params)
+
+    def get_strategy_history_order(
+        self,
+        strategy_type: str,
+        strategy_id: Optional[int] = None,
+        client_strategy_id: Optional[str] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 500,
+    ) -> Any:
+        params: Dict[str, Any] = {
+            "strategyType": strategy_type.upper(),
+            "limit": str(limit),
+        }
+        if strategy_id is not None:
+            params["strategyId"] = str(strategy_id)
+        if client_strategy_id:
+            params["clientStrategyId"] = client_strategy_id
+        if start_time is not None:
+            params["startTime"] = str(start_time)
+        if end_time is not None:
+            params["endTime"] = str(end_time)
+        return self._request(
+            "GET", "/fapi/v3/strategyHistoryOrder", signed=True, params=params
+        )
+
     # ---------- user data stream listen key ----------
     def create_listen_key(self) -> Any:
         return self._request("POST", "/fapi/v3/listenKey")
