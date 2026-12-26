@@ -660,6 +660,269 @@ Maximum lookback is 90 days: data older than 90 days cannot be queried. Weight 5
             )
 
         @self.mcp.tool
+        def noop(
+            account_id: str,
+            nonce: Optional[int] = None,
+        ) -> Any:
+            """Cancel transactions that are still sitting in the on-chain queue whose nonce EQUALS the nonce of this request. This endpoint is a lightweight no-op (it does no trading work of its own); its only effect is to invalidate any pending queued request carrying the same nonce. The spec makes NO guarantee of success: if the target request has already been picked up or confirmed on-chain, the noop will not cancel it. It is most useful for the exact-duplicate race where a sloppy order and a noop are sent with the SAME nonce concurrently.
+
+HOW TO USE IT IN THIS MCP
+- Because this MCP is request/response (there is no long-lived stream to coordinate a concurrent sloppy order), the intended usage is: first make the trading call you might want to cancel (for example create_order), then IMMEDIATELY call noop WITHOUT the nonce argument. With no argument the client reuses the nonce of the previous signed request made by this server (the last_nonce), so the noop targets exactly that request if it is still queued on-chain.
+- You may also pass an explicit nonce if you know the exact nonce you want to cancel.
+- If there is no prior signed request and you omit nonce, the signer simply generates a fresh nonce, which will not match anything and the call is effectively a no-op.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+Optional:
+- nonce: explicit integer nonce to cancel; omit to reuse the nonce of the last signed request from this server.
+
+IMPORTANT
+- This changes state: confirm with the user before calling.
+- Weight 1 per call. Signed (EIP-712).
+- Response is {"code":200,"msg":"success"} on acceptance, but acceptance does not mean a queued transaction was actually cancelled.
+
+EXAMPLE
+- create_order(...) then noop(account_id="main") to try to cancel that order request if still queued."""
+            return t.noop(account_id, nonce)
+
+        @self.mcp.tool
+        def get_multi_assets_mode(account_id: str) -> Any:
+            """Query the account-wide Multi-Assets Mode setting. Multi-Assets Mode lets the account use multiple margin assets together across positions; Single-Asset Mode uses only the settlement asset. This is a read-only query and is the safe way to check the current mode before you consider changing it with set_multi_assets_mode.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+No other arguments.
+
+IMPORTANT
+- Read-only, does not change state.
+- Weight 30 per call: it is relatively expensive, so do NOT poll it in a tight loop. Query it once when you need to know the current mode.
+- Signed (EIP-712). Response shape: {"multiAssetsMargin": true} (true means Multi-Assets Mode, false means Single-Asset Mode).
+
+EXAMPLE
+- get_multi_assets_mode(account_id="main") before deciding whether asset_exchange is usable."""
+            return t.get_multi_assets_mode(account_id)
+
+        @self.mcp.tool
+        def set_multi_assets_mode(account_id: str, enabled: bool) -> Any:
+            """Enable or disable Multi-Assets Mode (joint margin) for the ACCOUNT. This is an ACCOUNT-WIDE setting: changing it affects EVERY symbol and every position on the account, not just one market. When enabled the account can use multiple assets as margin together; when disabled it uses Single-Asset Mode. Confirm with the user before calling because this changes account-wide risk behaviour for all open and future positions.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+- enabled: boolean. true enables Multi-Assets Mode, false selects Single-Asset Mode. The client sends the literal strings "true"/"false" as the multiAssetsMargin parameter.
+No other arguments.
+
+IMPORTANT
+- STATE-CHANGING and ACCOUNT-WIDE: affects EVERY symbol on the account. Confirm with the user BEFORE calling.
+- Weight 1 per call. Signed (EIP-712).
+- Response is {"code":200,"msg":"success"} on acceptance.
+- You can read the current mode first with get_multi_assets_mode (note that call costs weight 30).
+- Multi-Assets Mode is a prerequisite for asset_exchange; in Single-Asset Mode asset_exchange fails with error -4212.
+
+EXAMPLE
+- set_multi_assets_mode(account_id="main", enabled=True) to switch the whole account to Multi-Assets Mode."""
+            return t.set_multi_assets_mode(account_id, enabled)
+
+        @self.mcp.tool
+        def asset_exchange(account_id: str) -> Any:
+            """Trigger an auto asset exchange for the account (equivalent to an auto asset exchange with a threshold of 0). This is only available in Multi-Assets Mode; if the account is NOT in Multi-Assets (joint margin) mode the API rejects the call with error -4212 ("User can not asset exchange while not in joint margin mode"). Confirm with the user before calling because it changes the account's asset balances.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+No business parameters are sent.
+
+IMPORTANT
+- STATE-CHANGING: confirm with the user before calling.
+- Only valid in Multi-Assets Mode. Check with get_multi_assets_mode first if unsure (that call costs weight 30). Otherwise expect -4212.
+- Weight 1 per call. Signed (EIP-712).
+- If NO exchange takes place, the API returns an EMPTY response body. This client tolerates an empty body and returns {} in that case: an empty/{} response means no exchange happened, NOT an error. A completed exchange returns a body like {"accountId":..,"asset":"USDT","balance":"100.50","updateTime":..}.
+
+EXAMPLE
+- asset_exchange(account_id="main") returns {} when nothing needed exchanging, or the exchanged asset balance when an exchange occurred."""
+            return t.asset_exchange(account_id)
+
+        @self.mcp.tool
+        def modify_position_margin(
+            account_id: str,
+            symbol: str,
+            amount: float,
+            type: int = 1,
+            position_side: Optional[str] = None,
+            client_tran_id: Optional[str] = None,
+        ) -> Any:
+            """Add to or reduce the margin of an ISOLATED position. Use this to manually top up (add margin) or withdraw (reduce margin) isolated margin on an open position. It does not work on cross-margined positions: only isolated symbols are supported. Confirm with the user before calling because it moves account funds.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+- symbol: trading pair, e.g. BTCUSDT (BTC/USDT also accepted); must be an isolated-margin symbol.
+- amount: positive decimal margin amount to add or remove.
+- type: integer, MUST be 1 or 2. 1 = add position margin, 2 = reduce position margin. Any other value is rejected with a ValueError.
+Optional:
+- position_side: "BOTH" (default in One-way mode), "LONG" or "SHORT". Must be sent in Hedge mode; omit in One-way mode.
+- client_tran_id: idempotency key, max 64 chars. Reusing the SAME client_tran_id for the same account and symbol within 7 days is rejected by the API as a duplicate.
+
+IMPORTANT
+- STATE-CHANGING: confirm with the user before calling.
+- Isolated positions only.
+- Weight 1 per call. Signed (EIP-712).
+- Response shape: {"amount":100.0,"code":200,"msg":"Successfully modify position margin.","type":1}.
+- To review past margin changes use get_position_margin_history.
+
+EXAMPLE
+- modify_position_margin(account_id="main", symbol="BTCUSDT", amount=100, type=1, client_tran_id="topup-001")."""
+            return t.modify_position_margin(
+                account_id, symbol, amount, type, position_side, client_tran_id
+            )
+
+        @self.mcp.tool
+        def get_position_margin_history(
+            account_id: str,
+            symbol: str,
+            type: Optional[int] = None,
+            start_time: Optional[int] = None,
+            end_time: Optional[int] = None,
+            limit: int = 500,
+        ) -> Any:
+            """Query the history of isolated position margin modifications for a symbol. Returns a list of records shaped like {amount, asset, symbol, time, type, positionSide, deltaType, clientTranId}. Use this to audit manual margin top-ups and reductions made with modify_position_margin.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+- symbol: trading pair, e.g. BTCUSDT (BTC/USDT also accepted).
+Optional:
+- type: integer filter, 1 = add margin, 2 = reduce margin; omit to get both.
+- start_time / end_time: optional epoch milliseconds range.
+- limit: int, default 500, maximum page size.
+
+IMPORTANT
+- Read-only, does not change state.
+- Weight 1 per call. Signed (EIP-712).
+
+EXAMPLE
+- get_position_margin_history(account_id="main", symbol="BTCUSDT", type=1, limit=100)."""
+            return t.get_position_margin_history(
+                account_id, symbol, type, start_time, end_time, limit
+            )
+
+        @self.mcp.tool
+        def modify_order(
+            account_id: str,
+            symbol: str,
+            quantity: float,
+            price: float,
+            order_id: Optional[int] = None,
+            orig_client_order_id: Optional[str] = None,
+            side: Optional[str] = None,
+        ) -> Any:
+            """Amend an existing open LIMIT order in place (single-order amend). This changes the order's quantity and/or price WITHOUT cancelling and re-placing it. Use it when you want to adjust a resting LIMIT order. It CANNOT be used to change the trigger price, workingType or priceProtect of a conditional order (see IMPORTANT).
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+- symbol: trading pair, e.g. BTCUSDT (BTC/USDT also accepted).
+- quantity: new quantity (decimal). MUST be provided even if only the price changes.
+- price: new limit price (decimal). MUST be provided even if only the quantity changes.
+- At least ONE of order_id or orig_client_order_id must be provided; sending neither raises a ValueError.
+Optional:
+- order_id: integer id of the order to amend.
+- orig_client_order_id: client order id of the order to amend.
+- side: "BUY" or "SELL"; optional, and only validated against the order's actual side (it does not change the side).
+
+IMPORTANT
+- STATE-CHANGING: confirm with the user before calling.
+- ONLY LIMIT orders can be amended. Stop / take-profit / market orders cannot be amended here.
+- BOTH quantity and price are mandatory in every call.
+- A successful modification RESETS the order's time priority: it moves to the back of the queue at the same price level, even if you changed only the quantity.
+- This endpoint CANNOT change workingType, priceProtect or stopPrice. To change those on a conditional (STOP / TAKE_PROFIT) order, cancel it with cancel_order and create it again with create_order, or, for bracket strategy legs, use update_strategy_order.
+- Maximum 10000 modifications per order; beyond that the API rejects further amends.
+- Weight 1 per call. Signed (EIP-712).
+
+EXAMPLE
+- modify_order(account_id="main", symbol="BTCUSDT", order_id=12345, quantity=0.02, price=48000)."""
+            return t.modify_order(
+                account_id, symbol, quantity, price,
+                order_id, orig_client_order_id, side,
+            )
+
+        @self.mcp.tool
+        def get_adl_quantile(
+            account_id: str,
+            symbol: Optional[str] = None,
+        ) -> Any:
+            """Query the auto-deleveraging (ADL) quantile for open positions. Returns per position a value 0..4 where 0 means lowest and 4 means highest queue position / possibility of ADL. Higher values mean the position is CLOSER to being auto-deleveraged. Use this as a risk check before adding to or holding a leveraged position. Values are updated by the exchange every 30 seconds, so there is no point polling faster than that.
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+Optional:
+- symbol: filter to a single trading pair, e.g. BTCUSDT; omit to get all positions.
+
+IMPORTANT
+- Read-only, does not change state.
+- Weight 5 per call.
+- Signed (EIP-712).
+- Response is a list of {symbol, adlQuantile:{LONG:n, SHORT:n, BOTH:n}} (or LONG/SHORT/HEDGE keys for cross-margined hedge mode), with each value 0..4.
+
+EXAMPLE
+- get_adl_quantile(account_id="main", symbol="BTCUSDT")."""
+            return t.get_adl_quantile(account_id, symbol)
+
+        @self.mcp.tool
+        def get_force_orders(
+            account_id: str,
+            symbol: Optional[str] = None,
+            auto_close_type: Optional[str] = None,
+            start_time: Optional[int] = None,
+            end_time: Optional[int] = None,
+            limit: int = 50,
+        ) -> Any:
+            """Query liquidation and ADL (force) orders for the account. These are orders the exchange created to close positions involuntarily: liquidations and auto-deleveraging events. Use this to review forced closes and losses. Returns order-shaped objects (orderId, symbol, status, clientOrderId, price, avgPrice, origQty, executedQty, cumQuote, timeInForce, type, reduceOnly, closePosition, side, positionSide, stopPrice, workingType, origType, time, updateTime).
+
+ARGUMENTS
+Mandatory:
+- account_id: configured account id.
+Optional:
+- symbol: trading pair, e.g. BTCUSDT. ALWAYS pass a symbol unless you truly need every market: the weight is 20 with a symbol and 50 WITHOUT one.
+- auto_close_type: "LIQUIDATION" or "ADL". If omitted, BOTH types are returned.
+- start_time / end_time: optional epoch milliseconds range. If start_time is omitted, data within the 7 days before end_time is queried (7-day default window).
+- limit: int, default 50, MAX 100 (values are clamped to 1..100).
+
+IMPORTANT
+- Read-only, does not change state.
+- Weight 20 WITH a symbol, 50 WITHOUT a symbol. Pass a symbol to stay cheap, and do not poll in a tight loop.
+- Signed (EIP-712).
+
+EXAMPLE
+- get_force_orders(account_id="main", symbol="BTCUSDT", auto_close_type="LIQUIDATION", limit=50)."""
+            return t.get_force_orders(
+                account_id, symbol, auto_close_type, start_time, end_time, limit
+            )
+
+        @self.mcp.tool
+        def get_remaining_openable_notional(symbol: str, leverage: int) -> Any:
+            """Query how much additional open notional value can still be opened for a symbol at a given leverage, based on the exchange's symbol-level open-interest cap. This is PUBLIC: no account_id is required and the request carries NO signature, because the cap is symbol-level open interest, NOT account-specific. Use it to check whether there is still room to open more size on a crowded market.
+
+ARGUMENTS
+Mandatory:
+- symbol: trading pair, e.g. BTCUSDT (BTC/USDT also accepted).
+- leverage: positive integer leverage value. It must be a positive integer; leverage <= 0 is rejected with a ValueError.
+No account_id.
+
+IMPORTANT
+- Public endpoint: no signature, no account_id.
+- Weight 50 per call: expensive, do NOT poll it in a loop.
+- The result is the remaining cap of the leverage tier the given leverage falls into. Response shape: {"remainingOpenableNotionalValue":"200000"}; a value of "-1" means there is NO limit.
+- The API returns error -4028 INVALID_LEVERAGE when leverage <= 0 or above the highest configured tier.
+
+EXAMPLE
+- get_remaining_openable_notional(symbol="BTCUSDT", leverage=20)."""
+            return t.get_remaining_openable_notional(symbol, leverage)
+
+        @self.mcp.tool
         def get_server_info() -> Dict[str, Any]:
             """MCP service info, configured account count, tool list"""
             accounts = self.config_manager.list_accounts()

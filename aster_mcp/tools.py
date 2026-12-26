@@ -721,6 +721,111 @@ class AsterMCPTools:
         kind = "SPOT_FUTURE" if transfer_type == 1 else "FUTURE_SPOT"
         return client.asset_transfer(asset, amount, kind, str(uuid.uuid4()))
 
+    # ---------- Tier-1 trading control + risk tools ----------
+    def noop(self, account_id: str, nonce: Optional[int] = None) -> Any:
+        """Cancel queued on-chain transactions with a matching nonce."""
+        return self._get_client(account_id).noop(nonce=nonce)
+
+    def get_multi_assets_mode(self, account_id: str) -> Any:
+        """Query the account-wide Multi-Assets Mode setting."""
+        return self._get_client(account_id).get_multi_assets_mode()
+
+    def set_multi_assets_mode(self, account_id: str, enabled: bool) -> Any:
+        """Enable (True) or disable (False) Multi-Assets Mode account-wide."""
+        return self._get_client(account_id).set_multi_assets_mode(enabled)
+
+    def asset_exchange(self, account_id: str) -> Any:
+        """Run an auto asset exchange (threshold 0); Multi-Assets Mode only."""
+        return self._get_client(account_id).asset_exchange()
+
+    def modify_position_margin(
+        self,
+        account_id: str,
+        symbol: str,
+        amount: float,
+        type: int = 1,
+        position_side: Optional[str] = None,
+        client_tran_id: Optional[str] = None,
+    ) -> Any:
+        """Add (type 1) or reduce (type 2) isolated position margin."""
+        s = _norm_symbol(symbol)
+        return self._get_client(account_id).modify_position_margin(
+            s,
+            amount,
+            type=type,
+            position_side=position_side,
+            client_tran_id=client_tran_id,
+        )
+
+    def get_position_margin_history(
+        self,
+        account_id: str,
+        symbol: str,
+        type: Optional[int] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 500,
+    ) -> Any:
+        """Query the isolated position margin modification history."""
+        s = _norm_symbol(symbol)
+        return self._get_client(account_id).get_position_margin_history(
+            s,
+            type=type,
+            start_time=start_time,
+            end_time=end_time,
+            limit=limit,
+        )
+
+    def modify_order(
+        self,
+        account_id: str,
+        symbol: str,
+        quantity: float,
+        price: float,
+        order_id: Optional[int] = None,
+        orig_client_order_id: Optional[str] = None,
+        side: Optional[str] = None,
+    ) -> Any:
+        """Amend an open LIMIT order's quantity and price in place."""
+        s = _norm_symbol(symbol)
+        return self._get_client(account_id).modify_order(
+            s,
+            quantity,
+            price,
+            order_id=order_id,
+            orig_client_order_id=orig_client_order_id,
+            side=side,
+        )
+
+    def get_adl_quantile(self, account_id: str, symbol: Optional[str] = None) -> Any:
+        """Query the auto-deleveraging quantile (0..4) per position."""
+        s = _norm_symbol(symbol) if symbol else None
+        return self._get_client(account_id).get_adl_quantile(s)
+
+    def get_force_orders(
+        self,
+        account_id: str,
+        symbol: Optional[str] = None,
+        auto_close_type: Optional[str] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 50,
+    ) -> Any:
+        """Query liquidation / ADL (force) orders."""
+        s = _norm_symbol(symbol) if symbol else None
+        return self._get_client(account_id).get_force_orders(
+            symbol=s,
+            auto_close_type=auto_close_type,
+            start_time=start_time,
+            end_time=end_time,
+            limit=limit,
+        )
+
+    def get_remaining_openable_notional(self, symbol: str, leverage: int) -> Any:
+        """Public endpoint: symbol-level remaining openable notional for a leverage."""
+        s = _norm_symbol(symbol)
+        return self._public_futures().get_remaining_openable_notional(s, leverage)
+
     # ---------- Spot ----------
     def get_spot_account(self, account_id: str) -> Dict[str, Any]:
         """Spot account information (includes balances: free/locked)"""

@@ -47,30 +47,49 @@ class EIP712Signer:
         self._last_nonce_ms = 0
         self._nonce_seq = 0
         self._nonce_lock = threading.Lock()
+        self.last_nonce: Optional[int] = None
+
+    def _bump_nonce_locked(self) -> int:
+        """Compute the next nonce; caller must hold ``self._nonce_lock``."""
+        now_ms = int(time.time() * 1000)
+        if now_ms == self._last_nonce_ms:
+            self._nonce_seq += 1
+        else:
+            self._last_nonce_ms = now_ms
+            self._nonce_seq = 0
+        return now_ms * 1000 + self._nonce_seq
 
     def next_nonce(self) -> int:
         """Microsecond timestamp, strictly increasing within one process."""
         with self._nonce_lock:
-            now_ms = int(time.time() * 1000)
-            if now_ms == self._last_nonce_ms:
-                self._nonce_seq += 1
-            else:
-                self._last_nonce_ms = now_ms
-                self._nonce_seq = 0
-            return now_ms * 1000 + self._nonce_seq
+            return self._bump_nonce_locked()
 
     def sign_params(
-        self, params: Mapping[str, Any], *, include_user: bool = True
+        self,
+        params: Mapping[str, Any],
+        *,
+        include_user: bool = True,
+        force_nonce: Optional[int] = None,
     ) -> str:
         """Return the signed, URL-encoded parameter string.
 
         Does not mutate ``params``. Builds a new ordered dict with the
         caller's params in original order, then ``nonce``, ``user`` (when
         ``include_user`` and ``self.user`` set), and ``signer``.
+
+        When ``force_nonce`` is not None it is used instead of generating a
+        fresh nonce. The nonce actually used is recorded on ``self.last_nonce``
+        inside the same locked section where the nonce is decided.
         """
         require_eth_account()
         d = {k: str(v) for k, v in params.items()}
-        d["nonce"] = str(self.next_nonce())
+        with self._nonce_lock:
+            if force_nonce is not None:
+                nonce = int(force_nonce)
+            else:
+                nonce = self._bump_nonce_locked()
+            self.last_nonce = nonce
+        d["nonce"] = str(nonce)
         if include_user and self.user is not None:
             d["user"] = self.user
         d["signer"] = self.signer

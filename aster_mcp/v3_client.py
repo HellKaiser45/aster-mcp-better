@@ -38,19 +38,25 @@ class AsterClientV3:
             "User-Agent": f"aster-mcp/{__version__}",
         })
 
+    @property
+    def last_nonce(self) -> Optional[int]:
+        """Nonce used by the most recent signed request, or None."""
+        return self._signer.last_nonce
+
     def _request(
         self,
         method: str,
         endpoint: str,
         signed: bool = False,
         params: Optional[Dict[str, Any]] = None,
+        nonce: Optional[int] = None,
     ) -> Any:
         url = f"{self.base_url}{endpoint}"
         params = dict(params or {})
         method = method.upper()
 
         if signed:
-            payload: Any = self._signer.sign_params(params)
+            payload: Any = self._signer.sign_params(params, force_nonce=nonce)
         else:
             payload = params
 
@@ -80,6 +86,9 @@ class AsterClientV3:
                 f"Aster API {resp.status_code} on {method} {endpoint}: "
                 f"{resp.text[:500]}"
             )
+        text = getattr(resp, "text", None)
+        if text is not None and not str(text).strip():
+            return {}
         return resp.json()
 
     # ---------- public market data (v3 paths) ----------
@@ -609,6 +618,155 @@ class AsterClientV3:
             params["endTime"] = str(end_time)
         return self._request(
             "GET", "/fapi/v3/strategyHistoryOrder", signed=True, params=params
+        )
+
+    # ---------- tier-1 trading control + risk tools ----------
+    def noop(self, nonce: Optional[int] = None) -> Any:
+        """Cancel queued on-chain transactions whose nonce equals this one.
+
+        When ``nonce`` is None, reuses the nonce of the last signed request
+        made by this client (``self._signer.last_nonce``). If that is also
+        None the signer generates a fresh nonce.
+        """
+        use_nonce = nonce if nonce is not None else self._signer.last_nonce
+        return self._request(
+            "POST", "/fapi/v3/noop", signed=True, params={}, nonce=use_nonce
+        )
+
+    def get_multi_assets_mode(self) -> Any:
+        return self._request(
+            "GET", "/fapi/v3/multiAssetsMargin", signed=True, params={}
+        )
+
+    def set_multi_assets_mode(self, enabled: bool) -> Any:
+        params = {"multiAssetsMargin": "true" if enabled else "false"}
+        return self._request(
+            "POST", "/fapi/v3/multiAssetsMargin", signed=True, params=params
+        )
+
+    def asset_exchange(self) -> Any:
+        return self._request(
+            "POST", "/fapi/v3/assetExchange", signed=True, params={}
+        )
+
+    def modify_position_margin(
+        self,
+        symbol: str,
+        amount: float,
+        type: int = 1,
+        position_side: Optional[str] = None,
+        client_tran_id: Optional[str] = None,
+    ) -> Any:
+        if type not in (1, 2):
+            raise ValueError(f"type must be 1 (add) or 2 (reduce); got {type!r}")
+        params: Dict[str, Any] = {
+            "symbol": symbol,
+            "amount": str(amount),
+            "type": str(type),
+        }
+        if position_side:
+            params["positionSide"] = position_side.upper()
+        if client_tran_id:
+            params["clientTranId"] = client_tran_id
+        return self._request(
+            "POST", "/fapi/v3/positionMargin", signed=True, params=params
+        )
+
+    def get_position_margin_history(
+        self,
+        symbol: str,
+        type: Optional[int] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 500,
+    ) -> Any:
+        params: Dict[str, Any] = {"symbol": symbol, "limit": str(limit)}
+        if type is not None:
+            params["type"] = str(type)
+        if start_time is not None:
+            params["startTime"] = str(start_time)
+        if end_time is not None:
+            params["endTime"] = str(end_time)
+        return self._request(
+            "GET", "/fapi/v3/positionMargin/history", signed=True, params=params
+        )
+
+    def modify_order(
+        self,
+        symbol: str,
+        quantity: float,
+        price: float,
+        order_id: Optional[int] = None,
+        orig_client_order_id: Optional[str] = None,
+        side: Optional[str] = None,
+    ) -> Any:
+        if order_id is None and not orig_client_order_id:
+            raise ValueError(
+                "modify_order requires either order_id or orig_client_order_id"
+            )
+        if quantity is None or price is None:
+            raise ValueError(
+                "modify_order requires both quantity and price"
+            )
+        if side is not None and side.upper() not in ("BUY", "SELL"):
+            raise ValueError(f"side must be BUY or SELL; got {side!r}")
+        params: Dict[str, Any] = {
+            "symbol": symbol,
+            "quantity": str(quantity),
+            "price": str(price),
+        }
+        if order_id is not None:
+            params["orderId"] = str(order_id)
+        if orig_client_order_id:
+            params["origClientOrderId"] = orig_client_order_id
+        if side is not None:
+            params["side"] = side.upper()
+        return self._request("PUT", "/fapi/v3/order", signed=True, params=params)
+
+    def get_adl_quantile(self, symbol: Optional[str] = None) -> Any:
+        params: Dict[str, Any] = {}
+        if symbol:
+            params["symbol"] = symbol
+        return self._request(
+            "GET", "/fapi/v3/adlQuantile", signed=True, params=params
+        )
+
+    def get_force_orders(
+        self,
+        symbol: Optional[str] = None,
+        auto_close_type: Optional[str] = None,
+        start_time: Optional[int] = None,
+        end_time: Optional[int] = None,
+        limit: int = 50,
+    ) -> Any:
+        if auto_close_type not in (None, "LIQUIDATION", "ADL"):
+            raise ValueError(
+                "auto_close_type must be LIQUIDATION or ADL; "
+                f"got {auto_close_type!r}"
+            )
+        limit = max(1, min(100, int(limit)))
+        params: Dict[str, Any] = {"limit": str(limit)}
+        if symbol:
+            params["symbol"] = symbol
+        if auto_close_type:
+            params["autoCloseType"] = auto_close_type
+        if start_time is not None:
+            params["startTime"] = str(start_time)
+        if end_time is not None:
+            params["endTime"] = str(end_time)
+        return self._request(
+            "GET", "/fapi/v3/forceOrders", signed=True, params=params
+        )
+
+    def get_remaining_openable_notional(self, symbol: str, leverage: int) -> Any:
+        if leverage <= 0:
+            raise ValueError(f"leverage must be a positive integer; got {leverage!r}")
+        params = {"symbol": symbol, "leverage": str(leverage)}
+        return self._request(
+            "GET",
+            "/fapi/v3/remainingOpenableNotionalValue",
+            signed=False,
+            params=params,
         )
 
     # ---------- user data stream listen key ----------
