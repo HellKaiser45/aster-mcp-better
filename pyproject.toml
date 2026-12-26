@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aster-mcp"
-version = "0.1.3"
+version = "0.2.2"
 description = "Aster futures + spot MCP service - market data, trading and account tools for AI agents"
 readme = "README.md"
 requires-python = ">=3.11"
