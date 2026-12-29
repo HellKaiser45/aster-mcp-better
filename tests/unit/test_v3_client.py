@@ -222,3 +222,148 @@ def test_place_batch_orders_sends_json_array_string():
     expected = json.dumps(orders, separators=(",", ":"))
     assert values["batchOrders"] == expected
     assert json.loads(values["batchOrders"]) == orders
+
+
+def test_create_order_peg_limit_price_zero_accepted():
+    client = _make_client()
+    signed = _spy_signed(client)
+    client.create_order(
+        "ASTERUSDT", "BUY", "LIMIT",
+        quantity=1, price=0, peg_price_type="QUEUE_1",
+    )
+    values = _param_values(signed[0])
+    assert values["pegPriceType"] == "QUEUE_1"
+    assert values["price"] == "0"
+
+
+def test_create_order_peg_nonzero_price_rejected_without_http():
+    client = _make_client()
+    with pytest.raises(ValueError) as exc:
+        client.create_order(
+            "ASTERUSDT", "BUY", "LIMIT",
+            quantity=1, price=10, peg_price_type="QUEUE_1",
+        )
+    msg = str(exc.value)
+    assert "price" in msg
+    assert "0" in msg
+    assert client.session.captured == []
+
+
+def test_create_order_peg_on_market_rejected_without_http():
+    client = _make_client()
+    with pytest.raises(ValueError) as exc:
+        client.create_order(
+            "ASTERUSDT", "BUY", "MARKET",
+            quantity=1, peg_price_type="QUEUE_1",
+        )
+    msg = str(exc.value)
+    assert "pegPriceType" in msg
+    assert client.session.captured == []
+
+
+def test_create_order_stp_mode_forwarded():
+    client = _make_client()
+    signed = _spy_signed(client)
+    client.create_order(
+        "ASTERUSDT", "BUY", "LIMIT",
+        quantity=1, price=10, stp_mode="EXPIRE_TAKER",
+    )
+    assert _param_values(signed[0])["stpMode"] == "EXPIRE_TAKER"
+
+
+def test_create_order_stp_mode_invalid_rejected_without_http():
+    client = _make_client()
+    with pytest.raises(ValueError) as exc:
+        client.create_order(
+            "ASTERUSDT", "BUY", "LIMIT",
+            quantity=1, price=10, stp_mode="CANCEL_ALL",
+        )
+    assert "stpMode" in str(exc.value)
+    assert client.session.captured == []
+
+
+def test_create_order_new_order_resp_type_forwarded():
+    client = _make_client()
+    signed = _spy_signed(client)
+    client.create_order(
+        "ASTERUSDT", "BUY", "LIMIT",
+        quantity=1, price=10, new_order_resp_type="RESULT",
+    )
+    assert _param_values(signed[0])["newOrderRespType"] == "RESULT"
+
+
+def test_create_order_new_order_resp_type_invalid_rejected_without_http():
+    client = _make_client()
+    with pytest.raises(ValueError) as exc:
+        client.create_order(
+            "ASTERUSDT", "BUY", "LIMIT",
+            quantity=1, price=10, new_order_resp_type="FULL",
+        )
+    assert "newOrderRespType" in str(exc.value)
+    assert client.session.captured == []
+
+
+def test_create_order_invalid_combination_issues_no_http_call():
+    client = _make_client()
+    with pytest.raises(ValueError) as exc:
+        client.create_order(
+            "ASTERUSDT", "BUY", "LIMIT",
+            quantity=1, price=10, time_in_force=None,
+        )
+    assert "timeInForce" in str(exc.value)
+    assert client.session.captured == []
+
+
+def test_create_order_callback_rate_5_accepted_on_order_endpoint():
+    client = _make_client()
+    signed = _spy_signed(client)
+    client.create_order(
+        "ASTERUSDT", "BUY", "TRAILING_STOP_MARKET", callback_rate=5,
+    )
+    assert _param_values(signed[0])["callbackRate"] == "5"
+
+
+def test_batch_orders_callback_rate_5_rejected_without_http():
+    client = _make_client()
+    orders = [
+        {
+            "symbol": "ASTERUSDT", "side": "BUY",
+            "type": "TRAILING_STOP_MARKET", "callbackRate": "5",
+        }
+    ]
+    with pytest.raises(ValueError) as exc:
+        client.place_batch_orders(orders)
+    assert "callbackRate" in str(exc.value)
+    assert client.session.captured == []
+
+
+def test_batch_orders_callback_rate_4_accepted():
+    client = _make_client()
+    signed = _spy_signed(client)
+    orders = [
+        {
+            "symbol": "ASTERUSDT", "side": "BUY",
+            "type": "TRAILING_STOP_MARKET", "callbackRate": "4",
+        }
+    ]
+    client.place_batch_orders(orders)
+    values = _param_values(signed[0])
+    assert json.loads(values["batchOrders"])[0]["callbackRate"] == "4"
+
+
+def test_place_strategy_order_invalid_leg_issues_no_http_call():
+    client = _make_client()
+    legs = [
+        {
+            "strategySubId": "1",
+            "securityType": "USDT_FUTURES",
+            "symbol": "ASTERUSDT",
+            "side": "BUY",
+            "type": "MARKET",
+            "quantity": "1",
+        }
+    ]
+    with pytest.raises(ValueError) as exc:
+        client.place_strategy_order("OTO", legs)
+    assert "subOrderList" in str(exc.value)
+    assert client.session.captured == []

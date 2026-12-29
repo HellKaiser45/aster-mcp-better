@@ -87,3 +87,87 @@ def test_public_tools_need_no_credentials_and_never_sign(monkeypatch):
 
     assert tools.ping() == {"ok": True}
     assert tools.get_ticker("BTC/USDT") == {"symbol": "BTCUSDT"}
+
+
+class _RecordingClient:
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        def _rec(*args, **kwargs):
+            self.calls.append((name, args, kwargs))
+            return {"ok": True}
+
+        return _rec
+
+
+def test_tools_create_order_forwards_new_order_params():
+    tools = AsterMCPTools(_ConfigManager(EIP712_ACCOUNT))
+    fake = _RecordingClient()
+    tools._get_client = lambda account_id: fake
+    tools.create_order(
+        "main", "BTC/USDT", "buy", "limit",
+        quantity=1, price=0, peg_price_type="QUEUE_1",
+        stp_mode="EXPIRE_TAKER", new_order_resp_type="RESULT",
+    )
+    name, _args, kwargs = fake.calls[0]
+    assert name == "create_order"
+    assert kwargs["symbol"] == "BTCUSDT"
+    assert kwargs["peg_price_type"] == "QUEUE_1"
+    assert kwargs["stp_mode"] == "EXPIRE_TAKER"
+    assert kwargs["new_order_resp_type"] == "RESULT"
+
+
+def test_tools_create_order_surfaces_precise_validation_message():
+    tools = AsterMCPTools(_ConfigManager(EIP712_ACCOUNT))
+    client = AsterClientV3(
+        user=EIP712_ACCOUNT["user"],
+        signer=EIP712_ACCOUNT["signer"],
+        private_key=EIP712_ACCOUNT["private_key"],
+    )
+
+    class _NoCallSession:
+        headers = {}
+
+        def request(self, *args, **kwargs):
+            raise AssertionError("no HTTP call expected")
+
+        def get(self, *args, **kwargs):
+            raise AssertionError("no HTTP call expected")
+
+    client.session = _NoCallSession()
+    tools._get_client = lambda account_id: client
+    with pytest.raises(ValueError) as exc:
+        tools.create_order(
+            "main", "BTCUSDT", "BUY", "LIMIT",
+            quantity=1, price=10, peg_price_type="QUEUE_1",
+        )
+    assert "price" in str(exc.value)
+
+
+def test_tools_place_strategy_order_error_names_offending_param():
+    tools = AsterMCPTools(_ConfigManager(EIP712_ACCOUNT))
+    fake = _RecordingClient()
+    tools._get_client = lambda account_id: fake
+    legs = [
+        {
+            "strategySubId": "1",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "BUY",
+            "type": "MARKET",
+            "quantity": "1",
+        },
+        {
+            "strategySubId": "2",
+            "securityType": "USDT_FUTURES",
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "type": "STOP_MARKET",
+            "quantity": "1",
+        },
+    ]
+    with pytest.raises(ValueError) as exc:
+        tools.place_strategy_order("main", "OTO", legs)
+    assert "stopPrice" in str(exc.value)
+    assert fake.calls == []

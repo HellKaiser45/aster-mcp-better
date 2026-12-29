@@ -8,7 +8,7 @@ An [Model Context Protocol](https://modelcontextprotocol.io/) server for **Aster
 
 - **Config & security**: Multi-account, local Fernet-encrypted credential storage (`~/.config/aster-mcp/`)
 - **Auth**: **EIP-712 key signing only** (user / signer / private key). One V3 account serves **both futures and spot**
-- **MCP tools**: **56 tools**, covering futures market data, futures account/trading, spot, transfers, and system info
+- **MCP tools**: **75 tools**, covering futures market data, futures account/trading, strategy (bracket) orders, spot, transfers, and system info
 - **CLI**: `config` / `list` / `start` / `stop` / `status` / `test` / `backup`
 
 ## Installation
@@ -80,14 +80,15 @@ permission is missing (e.g. a spot-only or futures-only account).
    - `python -m aster_mcp.simple_server` (use a Python environment where `aster_mcp` is installed).
 3. Use natural language in chat (e.g. “get Aster BTC price”, “place an Aster order”).
 
-## Tool list (56 tools)
+## Tool list (75 tools)
 
 The authoritative list is returned by the MCP `tools/list` call or `get_server_info`.
 
 ### Futures — market data (no `account_id`)
 
-`ping`, `get_ticker`, `get_order_book`, `get_klines`, `get_funding_rate`,
-`get_funding_info`, `get_exchange_info`, `get_book_ticker`
+`ping`, `get_ticker`, `get_order_book`, `get_klines`, `get_premium_index`,
+`get_funding_rate_history`, `get_funding_info`, `get_exchange_info`,
+`get_book_ticker`, `get_remaining_openable_notional`
 
 ### Futures — account & positions (`account_id`)
 
@@ -104,34 +105,41 @@ The authoritative list is returned by the MCP `tools/list` call or `get_server_i
 ### Futures — orders, batch & chase (`account_id`)
 
 `create_order`, `cancel_order`, `cancel_all_orders`, `get_order`, `get_open_order`,
-`get_open_orders`, `get_all_orders`, `get_my_trades`, `countdown_cancel_all`,
-`place_batch_orders`, `modify_batch_orders`, `cancel_batch_orders`,
-`place_chase_order`, `update_chase_order`
+`get_open_orders`, `get_order_status`, `list_known_orders`, `get_all_orders`,
+`get_my_trades`, `countdown_cancel_all`, `place_batch_orders`, `modify_batch_orders`,
+`cancel_batch_orders`, `cancel_orders`, `place_chase_order`, `update_chase_order`
 
-`create_order` parameters: `account_id`, `symbol`, `side`, `order_type`, `quantity`
-(optional — forbidden with `close_position=true`), `price`, `stop_price`,
-`time_in_force`, `reduce_only`, `close_position`, `working_type`, `price_protect`,
-`position_side`, `activation_price`, `callback_rate`.
+`create_order` is the **single place-order tool**. Its parameters:
+`account_id`, `symbol`, `side`, `order_type`, `quantity` (optional — forbidden with
+`close_position=true`), `price`, `stop_price`, `time_in_force`, `reduce_only`,
+`close_position`, `working_type`, `price_protect`, `position_side`, `activation_price`,
+`callback_rate`, `new_client_order_id`, `peg_price_type`, `stp_mode`,
+`new_order_resp_type`, `take_profit_price`, `stop_loss_price`, `exit_quantity`,
+`security_type`, `client_strategy_id`, `dry_run`, `recv_window`, `nonce_window`, `preflight` (default true).
 
-### Futures — leverage & margin (`account_id`)
+### Futures — strategy (bracket) orders (`account_id`)
 
-`set_leverage`, `set_margin_mode`
+`place_strategy_order`, `update_strategy_order`, `replace_strategy_legs`,
+`get_strategy_open_order`, `get_strategy_history_order`
 
-### Transfers (`account_id`)
+### Futures — leverage, margin, risk & transfers (`account_id`)
 
-`transfer_funds` (futures-side transfer, `transfer_type`: 1 = spot→futures, 2 = futures→spot),
-`transfer_spot_futures` (spot-side transfer, `kind_type`: `SPOT_FUTURE` / `FUTURE_SPOT`)
+`set_leverage`, `set_margin_mode`, `modify_order`, `modify_position_margin`,
+`get_position_margin_history`, `get_adl_quantile`, `get_force_orders`, `noop`,
+`get_multi_assets_mode`, `set_multi_assets_mode`, `asset_exchange`, `transfer_funds`
+(futures-side transfer, `transfer_type`: 1 = spot→futures, 2 = futures→spot)
 
 ### Spot — market data (no `account_id`)
 
 `get_spot_ticker`, `get_spot_price`, `get_spot_order_book`, `get_spot_klines`,
 `get_spot_exchange_info`, `get_spot_trades`, `get_spot_book_ticker`
 
-### Spot — account & orders (`account_id`)
+### Spot — account, orders & transfers (`account_id`)
 
 `get_spot_account`, `create_spot_order`, `cancel_spot_order`, `cancel_spot_all_orders`,
 `get_spot_order`, `get_spot_open_order`, `get_spot_open_orders`, `get_spot_all_orders`,
-`get_spot_my_trades`, `get_spot_transaction_history`, `get_spot_commission_rate`
+`get_spot_my_trades`, `get_spot_transaction_history`, `get_spot_commission_rate`,
+`transfer_spot_futures` (spot-side transfer, `kind_type`: `SPOT_FUTURE` / `FUTURE_SPOT`)
 
 `create_spot_order` parameters: `account_id`, `symbol`, `side`, `order_type`,
 `quantity`, `quote_order_qty`, `price`, `stop_price`, `time_in_force` (no default —
@@ -144,40 +152,187 @@ only sent when provided; LIMIT requires it, MARKET must omit it),
 
 Full parameters and integration details: [Aster-MCP External Integration Guide](docs/Aster-MCP-External-Integration.md).
 
-## Take-profit / stop-loss (TP/SL) limitation — read this first
+## Which tool do I use?
 
-**TP/SL cannot be attached to an entry order through the REST API.** The Aster web UI's
-TP/SL tick-box is a front-end feature: it stores the bracket server-side (for example a
-client order id prefixed `web_st_...`). The `POST /fapi/v3/order` parameter table has no
-`tp` / `sl` / bracket / OCO field, and a `reduceOnly` / `closePosition` exit order needs an
-existing position to act on. Sending TP/SL fields on the entry order does nothing.
+| Goal | Tool |
+|---|---|
+| Place a plain single order (no TP/SL) | `create_order` |
+| Place an entry with a take-profit and/or stop-loss in one call | `create_order` with `take_profit_price` / `stop_loss_price` |
+| Place an entry with partial TP/SL exits | `create_order` with `take_profit_price` / `stop_loss_price` + `exit_quantity` |
+| Preview the exact request a `create_order` call would send | `create_order` with `dry_run=true` |
+| Place a raw OTO / OCO / OTOCO bracket with custom legs | `place_strategy_order` |
+| Amend the trigger price of a TP/SL exit leg of a bracket | `replace_strategy_legs` |
+| Update several sub-orders of a bracket in place | `update_strategy_order` |
+| Amend a resting LIMIT order's price/quantity | `modify_order` (LIMIT only) |
+| Cancel one order | `cancel_order` |
+| Cancel a whole bracket (all legs, per-leg results) | `cancel_orders` with `strategy_id` / `client_strategy_id` |
+| Cancel everything open on a symbol | `cancel_orders` with `cancel_all=true` (or `cancel_all_orders`) |
+| Check what is open / bracket coverage on a symbol | `get_order_status` |
+| See what this server placed (local journal, no API call) | `list_known_orders` |
+| Place a market or conditional (STOP / TAKE_PROFIT / trailing) order | `create_order` with the matching `order_type` |
+| Place a BBO-pegged order | `create_order` with `peg_price_type` and `price="0"` |
+| Place a chase order | `place_chase_order` |
+| Place a batch of up to 5 orders | `place_batch_orders` |
 
-Via MCP, use a **two-step workflow**:
+## Order options
 
-1. Place the entry order with `create_order` (e.g. `MARKET` or `LIMIT`).
-2. Once the position exists (entry filled), place a **separate** exit order with
-   `close_position=true`, `order_type` = `STOP_MARKET` (stop-loss) or
-   `TAKE_PROFIT_MARKET` (take-profit). `close_position=true` forbids `quantity`, so pass
-   `stop_price` only. Set `working_type="MARK_PRICE"` to avoid getting wicked out by a
-   single-print wick on `CONTRACT_PRICE`.
+The module `aster_mcp/order_rules.py` is the single source of truth for this
+matrix. The table below was hand-written and cross-checked value by value against
+that module; if you change `order_rules.py`, update this table too.
 
-Example (long BTCUSDT entry, then a stop-loss):
+### Futures order types (7)
 
-```python
-# Step 1 — entry
-create_order(account_id="main", symbol="BTCUSDT", side="BUY",
-             order_type="MARKET", quantity=0.01)
+"Mandatory" lists the additional required parameters beyond `symbol`, `side` and the
+order type (which are always required). "Allowed" lists every parameter accepted for
+that type, on top of the always-common set:
 
-# Step 2 — stop-loss exit, only after the position exists
-create_order(account_id="main", symbol="BTCUSDT", side="SELL",
-             order_type="STOP_MARKET", stop_price=58000,
-             close_position=True, working_type="MARK_PRICE")
+Common to all futures types: `symbol`, `side`, `type`, `positionSide`,
+`newClientOrderId`, `newOrderRespType`, `stpMode`, `reduceOnly`.
+`workingType` and `priceProtect` are allowed only on conditional/trailing types
+(shown below).
 
-# Take-profit would be an analogous TAKE_PROFIT_MARKET + close_position=True order.
-```
+| Type | Mandatory (in addition to symbol/side/type) | Other allowed parameters |
+|---|---|---|
+| `LIMIT` | `timeInForce`, `quantity`, `price` | `price`, `quantity`, `timeInForce`, `pegPriceType` + common |
+| `MARKET` | `quantity` | `quantity` + common |
+| `STOP` | `quantity`, `price`, `stopPrice` | `price`, `quantity`, `stopPrice`, `timeInForce`, `pegPriceType`, `workingType`, `priceProtect` + common |
+| `TAKE_PROFIT` | `quantity`, `price`, `stopPrice` | `price`, `quantity`, `stopPrice`, `timeInForce`, `pegPriceType`, `workingType`, `priceProtect` + common |
+| `STOP_MARKET` | `stopPrice`; `quantity` is required unless `closePosition=true` | `stopPrice`, `quantity`, `closePosition`, `timeInForce`, `workingType`, `priceProtect` + common |
+| `TAKE_PROFIT_MARKET` | `stopPrice`; `quantity` is required unless `closePosition=true` | `stopPrice`, `quantity`, `closePosition`, `timeInForce`, `workingType`, `priceProtect` + common |
+| `TRAILING_STOP_MARKET` | `callbackRate` | `callbackRate`, `activationPrice`, `quantity`, `timeInForce`, `workingType`, `priceProtect` + common |
 
-If you need both a TP and an SL, place two separate `close_position=true` orders; the
-first one to trigger closes the position and the other becomes a no-op/expires.
+Cross-field rules enforced by `order_rules.py` (a violation raises before any HTTP
+call, naming the offending parameter and the allowed set):
+
+- `closePosition=true` is valid only on `STOP_MARKET` / `TAKE_PROFIT_MARKET`; it
+  forbids `quantity` and `reduceOnly`.
+- `reduceOnly` is forbidden in Hedge Mode (`positionSide` `LONG` or `SHORT`).
+- `pegPriceType` is valid only on `LIMIT`, `STOP`, `TAKE_PROFIT` and requires
+  `price="0"`.
+- `timeInForce` on `STOP_MARKET`, `TAKE_PROFIT_MARKET` and `TRAILING_STOP_MARKET`
+  must be `GTC`.
+- `newClientOrderId` must match `^[\.A-Z\:/a-z0-9_-]{1,36}$`.
+
+### Enums
+
+| Field | Values |
+|---|---|
+| `timeInForce` (futures / spot order) | `GTC`, `IOC`, `GTX`, `HIDDEN` |
+| `timeInForce` (strategy sub-order) | `GTC`, `GTX`, `HIDDEN` |
+| `workingType` | `MARK_PRICE`, `CONTRACT_PRICE` |
+| `stpMode` | `EXPIRE_TAKER`, `EXPIRE_MAKER`, `EXPIRE_BOTH` |
+| `pegPriceType` (order-level) | `COUNTERPARTY_1`, `QUEUE_1` |
+| `pegPriceType` (strategy leg) | `COUNTERPARTY_1/3/5/10/20`, `QUEUE_1/3/5/10/20` (10 values, no `MID_PRICE`) |
+| `newOrderRespType` (futures) | `ACK`, `RESULT` |
+| `securityType` (strategy leg) | `USDT_FUTURES`, `COIN_FUTURES`, `OPTIONS` |
+| `strategyType` | `OTO`, `OCO`, `OTOCO` |
+| `side` | `BUY`, `SELL` |
+| `positionSide` | `BOTH`, `LONG`, `SHORT` |
+| strategy leg `firstDrivenOn` / `secondDrivenOn` | `NEW`, `PARTIALLY_FILLED_OR_FILLED`, `FILLED`, `CANCELED`, `REPLACED`, `STOPPED`, `REJECTED`, `EXPIRED` |
+| strategy leg `firstTrigger` / `secondTrigger` | `PLACE_ORDER`, `CANCEL_ORDER` |
+
+Strategy cardinality: `OTO` and `OCO` require exactly **2** sub-orders; `OTOCO`
+requires exactly **3**. Each leg's `strategySubId` must be sequential from `"1"`
+matching its array position, and every leg requires `strategySubId`, `securityType`,
+`symbol`, `side`, `type`.
+
+### `callbackRate` divergence (5 vs 4)
+
+`callbackRate` has endpoint-scoped bounds: min `0.1`, max `5` on a single
+`POST /fapi/v3/order`, but min `0.1`, max `4` in the batch endpoint
+(`POST /fapi/v3/batchOrders`). `order_rules.py` enforces the correct bound per
+endpoint.
+
+### Doc-vs-live filter drift
+
+The live BTCUSDT `exchangeInfo` filters differ from some doc snapshots: the live
+`MIN_NOTIONAL` is **5** and `MAX_NUM_ALGO_ORDERS` is **10**. `aster_mcp/preflight.py`
+checks price/quantity against these filters and returns violations with a suggested
+legal value and never rounds. `create_order` invokes it automatically (default
+`preflight=true`) before signing: on the plain path it checks the order, and on the
+bracket path it checks the entry leg AND the exit legs' TP/SL `stopPrice`. A
+violation raises a `ValueError` naming the parameter, offending value, rule and a
+suggested legal value; values are never auto-rounded, clamped or dropped. The
+`exchangeInfo` lookup is cached per symbol (~10 min TTL) using the public client
+(a read, not a write). **Failure policy:** if `exchangeInfo` cannot be fetched
+(network down, unknown symbol, parse error) the check is logged as a warning and
+skipped; the order proceeds without filter validation. Pass `preflight=false` to
+skip the check explicitly.
+
+## Take-profit / stop-loss (TP/SL)
+
+The old advice ("TP/SL cannot be attached, place two separate orders") is out of
+date. There are two mechanisms:
+
+1. **Strategy-order bracket built by `create_order`** — supply `take_profit_price`
+   and/or `stop_loss_price`. This routes the call through
+   `POST /fapi/v3/placeStrategyOrder` (weight 50):
+   - one price supplied → `OTO` with 2 legs (entry + exit);
+   - both supplied → `OTOCO` with 3 legs (entry, TP exit, SL exit); the two exits
+     cancel each other.
+   Exit legs are `TAKE_PROFIT_MARKET` (TP) and `STOP_MARKET` (SL), on the opposite
+   side from the entry, with `workingType`/`priceProtect` forwarded from the call.
+   By default exit legs use `closePosition=true` (whole-position exit); pass
+   `exit_quantity` to instead send `quantity` + `reduceOnly=true` for a partial exit.
+   All 7 futures order types are accepted as the entry. `security_type` applies only to
+   the strategy legs (the plain `/fapi/v3/order` endpoint has no `securityType`).
+   `client_strategy_id` is forwarded on this path only.
+2. **Separate conditional orders** — place a plain order with `create_order`, then
+   place independent `STOP_MARKET` / `TAKE_PROFIT_MARKET` orders with
+   `close_position=true` (or `quantity` + `reduce_only`).
+
+Limitations of the bracket path:
+
+- If `take_profit_price` / `stop_loss_price` is on the wrong side of (or equal to) an
+  unambiguous entry price, the call is rejected client-side naming the parameter and
+  the required side; nothing is clamped.
+- `exit_quantity` combined with `close_position=true` is rejected; `exit_quantity`
+  without TP/SL is rejected; supplying TP/SL requires `quantity` and requires
+  `close_position=false`.
+- **Unverified wiring:** the OTO/OTOCO trigger-field linkage
+  (`firstDrivenId` / `firstDrivenOn` / `firstTrigger`, and the `second*` cancel pair)
+  is built from the doc and has not been confirmed against a live/testnet exchange.
+  Use `scripts/probe_order_matrix.py` (below) to settle it before relying on it.
+- `dry_run=true` on the bracket path returns the request plan and sends nothing, but
+  note that `cancel_orders` and `replace_strategy_legs` with `dry_run=true` still
+  perform the read query needed to resolve leg ids before showing the plan.
+
+## Local order journal
+
+Because the strategy-order query endpoints (`/fapi/v3/strategyOpenOrder`) require a
+`strategyId` or `clientStrategyId`, the API cannot enumerate the brackets it holds.
+This server therefore keeps a local append-only JSONL journal of the orders it placed:
+
+- **Location**: `~/.config/aster-mcp/orders.jsonl` (same config directory as
+  `config.json`). Override with `ASTER_MCP_JOURNAL_PATH`.
+- **No secrets**: only a fixed whitelist of non-secret fields is written (symbol,
+  side, order type, quantities, prices, ids, status, timestamps). Credentials and
+  signatures are never written.
+- **Disable it**: set `ASTER_MCP_JOURNAL_PATH` to an empty string, `off`, or `none`,
+  or set `ASTER_MCP_JOURNAL_ENABLED=0`.
+- **Rotation**: the file is trimmed to the newest `ASTER_MCP_JOURNAL_MAX_LINES`
+  entries (default 1000).
+- **Why it matters**: it is the only way to enumerate a bracket. `get_order_status`
+  and `cancel_orders` resolve brackets from these journal records; an unjournaled
+  bracket cannot be looked up by the API (it shows up only as `orphan_legs` when
+  exit-like open orders are visible). `list_known_orders` reads the journal with no
+  exchange call.
+
+## Testnet probe: `scripts/probe_order_matrix.py`
+
+`scripts/probe_order_matrix.py` probes the 7 behaviours the official doc does not
+settle (pegPriceType with price 0, order-level stpMode, OTO trigger wiring,
+closePosition+reduceOnly, cancelling a strategy leg, OCO-only, and the callbackRate
+4-vs-5 boundary).
+
+- It is **dry-run by default**: with no `--place` flag it prints the planned requests
+  and makes zero HTTP calls.
+- With `--place` it **refuses to run against a mainnet host** (any `asterdex.com`
+  host); point it at a testnet URL such as `https://fapi.asterdex-testnet.com`.
+- It needs your own configured testnet credentials (`--account-id`).
+- The **OTO trigger wiring** it probes (item 3) is still **unverified** until the
+  script is actually run against testnet; the bracket triggers built by `create_order`
+  rely on the doc's field layout in the meantime.
 
 ## Migrating from v0.x (HMAC)
 
@@ -189,12 +344,17 @@ first one to trigger closes the position and the other becomes a no-op/expires.
 - `get_leverage_bracket` still exists (it now talks to the plural `leverageBrackets`
   endpoint).
 - The spot API moved from `/api/v1/*` to `/api/v3/*`; futures are on `/fapi/v3/*`.
-- New tool surface: 56 tools (was 41), including batch orders, chase orders, STP mode,
-  hedge-mode (`position_side_dual`), `countdown_cancel_all`, and extra market-data tools.
+- New tool surface: 75 tools (was 41), including batch/chase orders, STP mode,
+  hedge-mode (`position_side_dual`), `countdown_cancel_all`, strategy (bracket) orders,
+  the local order journal, and extra market-data/risk tools.
+- The old separate bracket tool has been folded away; `create_order` with
+  `take_profit_price` / `stop_loss_price` is the single place-order tool.
 - `create_spot_order` no longer defaults `time_in_force` to `GTC` — pass it explicitly for
   LIMIT orders and omit it for MARKET orders.
 - `create_order` gained `close_position`, `working_type`, `price_protect`, `position_side`,
-  `activation_price`, `callback_rate`; `quantity` is now optional (forbidden when
+  `activation_price`, `callback_rate`, `peg_price_type`, `stp_mode`, `new_order_resp_type`,
+  `take_profit_price`, `stop_loss_price`, `exit_quantity`, `security_type`,
+  `client_strategy_id`, `dry_run`; `quantity` is optional (forbidden when
   `close_position=true`).
 
 ## Project structure
@@ -207,11 +367,16 @@ aster-mcp/
 │   ├── signing.py         # Shared EIP-712 signer (AsterSignTransaction)
 │   ├── v3_client.py       # Aster FAPI v3 client (futures, EIP-712)
 │   ├── spot_v3_client.py  # Aster Spot v3 client (EIP-712, /api/v3/*)
+│   ├── order_rules.py     # Single source of truth: order type/param matrix + enums
+│   ├── preflight.py       # Cached exchangeInfo filter checker (wired into create_order)
+│   ├── journal.py         # Local JSONL order journal
 │   ├── tools.py           # MCP tool implementations
-│   ├── simple_server.py   # FastMCP server (56 tools)
+│   ├── simple_server.py   # FastMCP server (75 tools)
 │   └── cli.py
 ├── docs/
 │   └── Aster-MCP-External-Integration.md
+├── scripts/
+│   └── probe_order_matrix.py  # Testnet probe for undocumented order behaviours
 ├── tests/
 ├── pyproject.toml
 ├── requirements.txt

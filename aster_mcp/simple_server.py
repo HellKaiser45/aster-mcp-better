@@ -7,14 +7,94 @@ Registers tools via FastMCP; all tool parameters are declared explicitly (no **k
 import asyncio
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from fastmcp import FastMCP
+from pydantic import Field
 
 from . import __version__
 from .config import ConfigManager
+from .order_rules import (
+    DRIVEN_ON,
+    FUTURES_ORDER_TYPES,
+    NEW_ORDER_RESP_TYPE,
+    PEG_PRICE_TYPE,
+    PEG_PRICE_TYPE_STRATEGY,
+    POSITION_SIDE,
+    SECURITY_TYPE,
+    SIDES,
+    SPOT_ORDER_TYPES,
+    SPOT_TIME_IN_FORCE,
+    STP_MODE,
+    STRATEGY_TIME_IN_FORCE,
+    STRATEGY_TYPE,
+    TIME_IN_FORCE,
+    TRIGGER,
+    WORKING_TYPE,
+)
 from .tools import AsterMCPTools
 
 logger = logging.getLogger(__name__)
+
+# Enum aliases built directly from the verified order_rules matrix.
+Side = Literal[SIDES]
+FuturesOrderType = Literal[FUTURES_ORDER_TYPES]
+SpotOrderType = Literal[SPOT_ORDER_TYPES]
+TimeInForce = Literal[TIME_IN_FORCE]
+SpotTimeInForce = Literal[SPOT_TIME_IN_FORCE]
+StrategyTimeInForce = Literal[STRATEGY_TIME_IN_FORCE]
+WorkingType = Literal[WORKING_TYPE]
+PositionSide = Literal[POSITION_SIDE]
+StpMode = Literal[STP_MODE]
+PegPriceType = Literal[PEG_PRICE_TYPE]
+NewOrderRespType = Literal[NEW_ORDER_RESP_TYPE]
+StrategyType = Literal[STRATEGY_TYPE]
+StrategyPegPriceType = Literal[PEG_PRICE_TYPE_STRATEGY]
+SecurityType = Literal[SECURITY_TYPE]
+
+# Enums that have no constant in order_rules (chase / force-orders).
+ChaseQuantityUnit = Literal["BASE", "QUOTE"]
+ChaseOffsetType = Literal["ABSOLUTE", "PERCENTAGE"]
+ForceOrderAutoCloseType = Literal["LIQUIDATION", "ADL"]
+
+_STRATEGY_SUB_ORDERS_DESCRIPTION = (
+    "List of sub-order dicts using the spec camelCase field names. Per-leg "
+    "enums: type in " + ", ".join(FUTURES_ORDER_TYPES) + "; "
+    "side in " + ", ".join(SIDES) + "; "
+    "securityType in " + ", ".join(SECURITY_TYPE) + "; "
+    "pegPriceType in " + ", ".join(PEG_PRICE_TYPE_STRATEGY) + "; "
+    "timeInForce in " + ", ".join(STRATEGY_TIME_IN_FORCE) + "; "
+    "workingType in " + ", ".join(WORKING_TYPE) + "; "
+    "firstDrivenOn/secondDrivenOn in " + ", ".join(DRIVEN_ON) + "; "
+    "firstTrigger/secondTrigger in " + ", ".join(TRIGGER) + ". "
+    "Every leg requires strategySubId (sequential from \"1\"), securityType, "
+    "symbol, side and type. stopPrice is required for STOP/STOP_MARKET/"
+    "TAKE_PROFIT/TAKE_PROFIT_MARKET and forbidden for LIMIT/MARKET; "
+    "closePosition only on STOP_MARKET/TAKE_PROFIT_MARKET (then quantity and "
+    "reduceOnly are forbidden); pegPriceType requires price=\"0\" and only "
+    "works on LIMIT/STOP/TAKE_PROFIT; timeInForce on STOP_MARKET/"
+    "TAKE_PROFIT_MARKET must be GTC; callbackRate max is 5 on a single order "
+    "and 4 in a batch; reduceOnly is forbidden in hedge mode (position_side "
+    "LONG/SHORT). Cardinality: OTO and OCO require exactly 2 legs, OTOCO "
+    "requires exactly 3."
+)
+
+_STRATEGY_UPDATE_SUB_ORDERS_DESCRIPTION = (
+    "PARTIAL UPDATE: each sub-order dict uses the spec camelCase field names. "
+    "Per-leg enums: type in " + ", ".join(FUTURES_ORDER_TYPES) + "; "
+    "side in " + ", ".join(SIDES) + "; "
+    "securityType in " + ", ".join(SECURITY_TYPE) + "; "
+    "pegPriceType in " + ", ".join(PEG_PRICE_TYPE_STRATEGY) + "; "
+    "timeInForce in " + ", ".join(STRATEGY_TIME_IN_FORCE) + "; "
+    "workingType in " + ", ".join(WORKING_TYPE) + "; "
+    "firstDrivenOn/secondDrivenOn in " + ", ".join(DRIVEN_ON) + "; "
+    "firstTrigger/secondTrigger in " + ", ".join(TRIGGER) + ". "
+    "On update only strategySubId, securityType, symbol, side and type are "
+    "mandatory; quantity, price, stopPrice, timeInForce and the other fields "
+    "are optional. Send only the fields you want to change (for example a "
+    "STOP leg with only strategySubId/securityType/symbol/side/type/stopPrice "
+    "is valid). The per-type placement mandatory set (e.g. price for STOP, "
+    "timeInForce+quantity+price for LIMIT) does NOT apply to an update."
+)
 
 
 def _count_registered_tools(mcp: FastMCP) -> int:
@@ -151,27 +231,304 @@ NOTES
         def create_order(
             account_id: str,
             symbol: str,
-            side: str,
-            order_type: str,
-            quantity: Optional[float] = None,
-            price: Optional[float] = None,
-            stop_price: Optional[float] = None,
-            time_in_force: str = "GTC",
-            reduce_only: bool = False,
-            close_position: bool = False,
-            working_type: Optional[str] = None,
-            price_protect: bool = False,
-            position_side: Optional[str] = None,
-            activation_price: Optional[float] = None,
-            callback_rate: Optional[float] = None,
-            new_client_order_id: Optional[str] = None,
+            side: Annotated[
+                Side,
+                Field(description="Order direction: BUY or SELL."),
+            ],
+            order_type: Annotated[
+                FuturesOrderType,
+                Field(
+                    description=(
+                        "Futures order type: LIMIT, MARKET, STOP, "
+                        "STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET or "
+                        "TRAILING_STOP_MARKET. Determines which other "
+                        "parameters are required or forbidden."
+                    )
+                ),
+            ],
+            quantity: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Order quantity in the base asset. Required for "
+                        "LIMIT, MARKET, STOP, TAKE_PROFIT and "
+                        "TRAILING_STOP_MARKET; for STOP_MARKET/"
+                        "TAKE_PROFIT_MARKET it is required unless "
+                        "close_position=true; forbidden when "
+                        "close_position=true."
+                    )
+                ),
+            ] = None,
+            price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Order price. Required for LIMIT, STOP and "
+                        "TAKE_PROFIT; forbidden for MARKET, STOP_MARKET, "
+                        "TAKE_PROFIT_MARKET and TRAILING_STOP_MARKET; must be "
+                        "0 when peg_price_type is set."
+                    )
+                ),
+            ] = None,
+            stop_price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Trigger price. Required for STOP, STOP_MARKET, "
+                        "TAKE_PROFIT and TAKE_PROFIT_MARKET; forbidden for "
+                        "LIMIT and MARKET."
+                    )
+                ),
+            ] = None,
+            time_in_force: Annotated[
+                TimeInForce,
+                Field(
+                    description=(
+                        "GTC, IOC, GTX or HIDDEN for LIMIT/STOP/TAKE_PROFIT; "
+                        "on STOP_MARKET, TAKE_PROFIT_MARKET and "
+                        "TRAILING_STOP_MARKET it must be GTC."
+                    )
+                ),
+            ] = "GTC",
+            reduce_only: Annotated[
+                bool,
+                Field(
+                    description=(
+                        "Reduce-only flag. Forbidden with close_position=true "
+                        "and forbidden in hedge mode (position_side LONG or "
+                        "SHORT)."
+                    )
+                ),
+            ] = False,
+            close_position: Annotated[
+                bool,
+                Field(
+                    description=(
+                        "Close the whole position when triggered. Only valid "
+                        "on STOP_MARKET and TAKE_PROFIT_MARKET; when true, "
+                        "quantity and reduce_only are forbidden."
+                    )
+                ),
+            ] = False,
+            working_type: Annotated[
+                Optional[WorkingType],
+                Field(
+                    description=(
+                        "MARK_PRICE or CONTRACT_PRICE for conditional/trailing "
+                        "orders; defaults to CONTRACT_PRICE when omitted. "
+                        "Rejected on LIMIT and MARKET orders (stricter than the "
+                        "doc; prevents an upstream -1106 PARAM_NOT_REQUIRED)."
+                    )
+                ),
+            ] = None,
+            price_protect: Annotated[
+                bool,
+                Field(
+                    description=(
+                        "Price-protect flag for conditional/trailing orders "
+                        "(STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET, "
+                        "TRAILING_STOP_MARKET); rejected on LIMIT/MARKET "
+                        "(stricter than the doc; prevents an upstream -1106 "
+                        "PARAM_NOT_REQUIRED)."
+                    )
+                ),
+            ] = False,
+            position_side: Annotated[
+                Optional[PositionSide],
+                Field(
+                    description=(
+                        "BOTH (one-way mode) or LONG/SHORT (hedge mode); omit "
+                        "in one-way mode. reduce_only is forbidden with LONG "
+                        "or SHORT."
+                    )
+                ),
+            ] = None,
+            activation_price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Activation price. TRAILING_STOP_MARKET only."
+                    )
+                ),
+            ] = None,
+            callback_rate: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Trailing callback rate percent. TRAILING_STOP_MARKET "
+                        "only; min 0.1, max 5 on a single order and max 4 in a "
+                        "batch."
+                    )
+                ),
+            ] = None,
+            new_client_order_id: Annotated[
+                Optional[str],
+                Field(
+                    description=(
+                        "Client order id, 1-36 chars matching "
+                        "^[\\.A-Z\\:/a-z0-9_-]{1,36}$; must be unique."
+                    )
+                ),
+            ] = None,
+            peg_price_type: Annotated[
+                Optional[PegPriceType],
+                Field(
+                    description=(
+                        "BBO pegging: COUNTERPARTY_1 or QUEUE_1. Requires "
+                        "price=\"0\" and only works on LIMIT, STOP or "
+                        "TAKE_PROFIT."
+                    )
+                ),
+            ] = None,
+            stp_mode: Annotated[
+                Optional[StpMode],
+                Field(
+                    description=(
+                        "Per-order self-trade prevention override: "
+                        "EXPIRE_TAKER, EXPIRE_MAKER or EXPIRE_BOTH; replaces "
+                        "the account-wide default for this order only."
+                    )
+                ),
+            ] = None,
+            new_order_resp_type: Annotated[
+                Optional[NewOrderRespType],
+                Field(
+                    description=(
+                        "Response type: ACK or RESULT."
+                    )
+                ),
+            ] = None,
+            take_profit_price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Trigger price for a take-profit exit leg. "
+                        "Supplying it (or stop_loss_price) routes the order "
+                        "through POST /fapi/v3/placeStrategyOrder as OTO "
+                        "(one exit) or OTOCO (both exits) instead of a single "
+                        "/fapi/v3/order. Must be on the profit side of the "
+                        "entry price (above for BUY/long, below for "
+                        "SELL/short)."
+                    )
+                ),
+            ] = None,
+            stop_loss_price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Trigger price for a stop-loss exit leg. Must be on "
+                        "the loss side of the entry price (below for BUY/long, "
+                        "above for SELL/short)."
+                    )
+                ),
+            ] = None,
+            exit_quantity: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Quantity for the TP/SL exit legs. When omitted the "
+                        "exit legs use closePosition=true (close the whole "
+                        "position). When provided the exit legs use "
+                        "quantity=exit_quantity with reduceOnly=true. "
+                        "Requires take_profit_price or stop_loss_price and is "
+                        "forbidden with close_position=true."
+                    )
+                ),
+            ] = None,
+            security_type: Annotated[
+                SecurityType,
+                Field(
+                    description=(
+                        "securityType for strategy (TP/SL) legs: "
+                        "USDT_FUTURES (default), COIN_FUTURES or OPTIONS. Only "
+                        "applies to the OTO/OTOCO path; POST /fapi/v3/order has "
+                        "no securityType parameter and it is not sent there. "
+                        "Passing a non-default security_type with no TP/SL "
+                        "bracket is rejected with a ValueError."
+                    )
+                ),
+            ] = "USDT_FUTURES",
+            dry_run: Annotated[
+                bool,
+                Field(
+                    description=(
+                        "When true, return the exact request plan (method, "
+                        "path, payload) that would be sent and send nothing."
+                    )
+                ),
+            ] = False,
+            client_strategy_id: Annotated[
+                Optional[str],
+                Field(
+                    description=(
+                        "Client-assigned strategy id, forwarded on the "
+                        "OTO/OTOCO path only."
+                    )
+                ),
+            ] = None,
+            recv_window: Annotated[
+                Optional[int],
+                Field(
+                    description=(
+                        "recvWindow in milliseconds; forwarded on the plain "
+                        "/fapi/v3/order path only (the strategy path has no "
+                        "recvWindow parameter)."
+                    )
+                ),
+            ] = None,
+            nonce_window: Annotated[
+                Optional[int],
+                Field(
+                    description=(
+                        "nonceWindow; forwarded on the plain /fapi/v3/order "
+                        "path only."
+                    )
+                ),
+            ] = None,
+            preflight: Annotated[
+                bool,
+                Field(
+                    description=(
+                        "When true (default) validate the order against the "
+                        "symbol's cached exchangeInfo filters before signing; "
+                        "set false to skip the check."
+                    )
+                ),
+            ] = True,
         ) -> Dict[str, Any]:
-            """Place a futures order and return the order acknowledgment (orderId, clientOrderId, status, origQty, price, side, positionSide, etc.). Hits POST /fapi/v3/order (weight 0 per the v3 spec; counts toward the order rate limit). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), side BUY/SELL, order_type (LIMIT, MARKET, STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET, TRAILING_STOP_MARKET); optional quantity, price, stop_price, time_in_force, reduce_only, close_position, working_type, price_protect, position_side, activation_price, callback_rate, new_client_order_id. Gotcha: close_position=true (STOP_MARKET/TAKE_PROFIT_MARKET only) forbids quantity; LIMIT needs time_in_force and price; MARKET needs quantity."""
+            """Place a futures order, optionally with attached take-profit/stop-loss legs, and return the order acknowledgment. This is the single place-order tool.
+
+ROUTING
+- No take_profit_price and no stop_loss_price: a single POST /fapi/v3/order (weight 0), exactly like a plain order.
+- Exactly one of them: POST /fapi/v3/placeStrategyOrder (weight 50), strategyType OTO with 2 legs (entry + exit).
+- Both: POST /fapi/v3/placeStrategyOrder (weight 50), strategyType OTOCO with 3 legs (entry, TP exit, SL exit); the two exits cancel each other.
+- Exit side is the opposite of the entry (SELL to close a long, BUY to close a short). Exit leg types are TAKE_PROFIT_MARKET (TP) and STOP_MARKET (SL).
+- By default exit legs use closePosition=true (whole-position exit). Pass exit_quantity to instead send quantity + reduceOnly=true for a partial exit.
+- working_type / price_protect are forwarded to the exit legs; position_side is forwarded to every leg.
+- All 7 order types (LIMIT, MARKET, STOP, STOP_MARKET, TAKE_PROFIT, TAKE_PROFIT_MARKET, TRAILING_STOP_MARKET) are accepted as the entry when TP/SL are attached.
+- security_type (USDT_FUTURES default, COIN_FUTURES, OPTIONS) applies to the strategy legs only; the plain /fapi/v3/order endpoint has no securityType parameter, so it is not sent there.
+- dry_run=true returns {method, path, payload, ...} that would be sent and issues no HTTP call; preflight never fetches exchangeInfo on dry_run (it uses the cache only when warm, otherwise the plan reports preflight=skipped_no_cache).
+
+REQUIRED ARGS
+account_id, symbol (BTCUSDT; BTC/USDT accepted), side BUY/SELL, order_type.
+
+ORDER CONSTRAINTS
+stop_price is required for STOP/STOP_MARKET/TAKE_PROFIT/TAKE_PROFIT_MARKET and forbidden for LIMIT/MARKET; close_position=true (STOP_MARKET/TAKE_PROFIT_MARKET only) forbids quantity and reduce_only; reduce_only is forbidden in hedge mode (position_side LONG/SHORT); LIMIT needs time_in_force and price; MARKET needs quantity. time_in_force on STOP_MARKET/TAKE_PROFIT_MARKET must be GTC. working_type defaults to CONTRACT_PRICE when omitted. callback_rate max is 5 on a single order and 4 in a batch. peg_price_type (LIMIT/STOP/TAKE_PROFIT only) REQUIRES price="0". stp_mode overrides the account-wide default for this one order only. new_order_resp_type is ACK or RESULT.
+
+BRACKET CONSTRAINTS
+A take_profit_price/stop_loss_price on the wrong side of (or equal to) an unambiguous entry price is rejected, naming the parameter and the side it must be on; nothing is clamped. exit_quantity together with close_position=true is rejected. exit_quantity without TP/SL is rejected. When TP/SL are supplied quantity is mandatory and close_position must be false. Invalid combinations are rejected client-side before any HTTP call.
+
+PREFLIGHT (exchangeInfo filters)
+Before signing, the order is checked against the symbol's exchangeInfo filters (tickSize, stepSize, MIN_NOTIONAL, MAX_NUM_ALGO_ORDERS); on the bracket path the entry leg AND the exit legs' TP/SL stopPrice are checked, and reduce_only orders (including exit legs with exit_quantity) are exempt from MIN_NOTIONAL. Violations raise a ValueError naming the parameter, the offending value, the rule and a suggested legal value; values are NEVER auto-rounded, clamped or dropped (re-send a legal value). The exchangeInfo lookup is cached per symbol (~10 min TTL) and is a read. Failure policy: if exchangeInfo cannot be fetched (network down, unknown symbol, parse error) the check is logged as a warning and SKIPPED, and the order proceeds without filter validation. Pass preflight=false to skip the check explicitly."""
             return t.create_order(
                 account_id, symbol, side, order_type, quantity,
                 price, stop_price, time_in_force, reduce_only,
                 close_position, working_type, price_protect, position_side,
                 activation_price, callback_rate, new_client_order_id,
+                peg_price_type, stp_mode, new_order_resp_type,
+                take_profit_price, stop_loss_price, exit_quantity,
+                security_type, dry_run, client_strategy_id,
+                recv_window, nonce_window, preflight,
             )
 
         @self.mcp.tool
@@ -195,9 +552,10 @@ NOTES
             symbol: str,
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
+            recv_window: Optional[int] = None,
         ) -> Dict[str, Any]:
-            """Query one futures order by id and return its status and details (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /fapi/v3/order (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: canceled/expired orders with no fills older than 7 days are not found."""
-            return t.get_order(account_id, symbol, order_id, orig_client_order_id)
+            """Query one futures order by id and return its status and details (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /fapi/v3/order (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id; optional recv_window (ms) is forwarded as recvWindow. Gotcha: canceled/expired orders with no fills older than 7 days are not found."""
+            return t.get_order(account_id, symbol, order_id, orig_client_order_id, recv_window)
 
         @self.mcp.tool
         def get_open_order(
@@ -205,14 +563,33 @@ NOTES
             symbol: str,
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
+            recv_window: Optional[int] = None,
         ) -> Dict[str, Any]:
-            """Query one currently open futures order and return its details (orderId, clientOrderId, status NEW, price, origQty, executedQty, type, side). Hits GET /fapi/v3/openOrder (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id. Gotcha: if the order is already filled or canceled the API returns an Order does not exist error."""
-            return t.get_open_order(account_id, symbol, order_id, orig_client_order_id)
+            """Query one currently open futures order and return its details (orderId, clientOrderId, status NEW, price, origQty, executedQty, type, side). Hits GET /fapi/v3/openOrder (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), plus one of order_id or orig_client_order_id; optional recv_window (ms) is forwarded as recvWindow. Gotcha: if the order is already filled or canceled the API returns an Order does not exist error."""
+            return t.get_open_order(account_id, symbol, order_id, orig_client_order_id, recv_window)
 
         @self.mcp.tool
-        def get_open_orders(account_id: str, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
-            """Return all current open futures orders, optionally filtered to one symbol (orderId, clientOrderId, status, price, origQty, executedQty, type, side, time). Hits GET /fapi/v3/openOrders (weight 1 with a symbol, weight 40 without). Signed endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted). Gotcha: always pass symbol when possible because omitting it costs weight 40."""
-            return t.get_open_orders(account_id, symbol)
+        def get_open_orders(
+            account_id: str,
+            symbol: Optional[str] = None,
+            recv_window: Optional[int] = None,
+        ) -> List[Dict[str, Any]]:
+            """Return all current open futures orders, optionally filtered to one symbol (orderId, clientOrderId, status, price, origQty, executedQty, type, side, time). Hits GET /fapi/v3/openOrders (weight 1 with a symbol, weight 40 without). Signed endpoint: account_id required (EIP-712). Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted), optional recv_window (ms, forwarded as recvWindow). Gotcha: always pass symbol when possible because omitting it costs weight 40."""
+            return t.get_open_orders(account_id, symbol, recv_window)
+
+        @self.mcp.tool
+        def get_order_status(account_id: str, symbol: str) -> Dict[str, Any]:
+            """Composite read-only view of what this server placed on a symbol: exchange open orders, the local order journal, and for each bracketed strategy record the live strategy order. Returns one merged structure with per-bracket entry, exit legs (with current status) and a coverage field: complete, missing_tp, missing_sl, orphan_legs, flat or unknown (with reason). Every piece of data is labeled with its source (exchange vs local_journal). Makes no write/cancel/modify call. Hits GET /fapi/v3/openOrders (weight 1) and up to 10 GET /fapi/v3/strategyOpenOrder calls (weight 5 each). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted). Gotcha: the API cannot enumerate strategy orders, so brackets are resolved only from journal records; unjournaled brackets appear as orphan_legs only when exit-like open orders are visible."""
+            return t.get_order_status(account_id, symbol)
+
+        @self.mcp.tool
+        def list_known_orders(
+            account_id: str,
+            symbol: Optional[str] = None,
+            limit: int = 50,
+        ) -> List[Dict[str, Any]]:
+            """List the local order journal entries for an account, newest first, in compact form (timestamp, symbol, kind, side, order_type, quantity, prices, strategy ids, client ids, order_id, status). Read-only local view: makes no exchange call and changes nothing. Use it to answer 'what did I place' and to recover strategyId/clientStrategyId of brackets. Required args: account_id; optional symbol (BTCUSDT; BTC/USDT accepted), limit default 50. Gotcha: only orders placed by this server on this machine are recorded; entries never contain credentials or signatures."""
+            return t.list_known_orders(account_id, symbol, limit)
 
         @self.mcp.tool
         def get_all_orders(
@@ -221,9 +598,10 @@ NOTES
             limit: int = 100,
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
+            recv_window: Optional[int] = None,
         ) -> List[Dict[str, Any]]:
-            """Return futures order history (active, canceled or filled) as a list of order objects (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /fapi/v3/allOrders (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms. Gotcha: query window is limited (7 days by default), and weight is 5."""
-            return t.get_all_orders(account_id, symbol, limit, start_time, end_time)
+            """Return futures order history (active, canceled or filled) as a list of order objects (orderId, clientOrderId, status, price, avgPrice, origQty, executedQty, type, side, time, updateTime). Hits GET /fapi/v3/allOrders (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms, recv_window (ms, forwarded as recvWindow). Gotcha: query window is limited (7 days by default), and weight is 5."""
+            return t.get_all_orders(account_id, symbol, limit, start_time, end_time, recv_window)
 
         @self.mcp.tool
         def get_my_trades(
@@ -232,9 +610,10 @@ NOTES
             limit: int = 100,
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
+            recv_window: Optional[int] = None,
         ) -> List[Dict[str, Any]]:
-            """Return the futures account trade list for a symbol (id, orderId, price, qty, quoteQty, commission, commissionAsset, realizedPnl, side, positionSide, time). Hits GET /fapi/v3/userTrades (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms. Gotcha: if no time range is sent the last 7 days are returned; max span is 7 days."""
-            return t.get_my_trades(account_id, symbol, limit, start_time, end_time)
+            """Return the futures account trade list for a symbol (id, orderId, price, qty, quoteQty, commission, commissionAsset, realizedPnl, side, positionSide, time). Hits GET /fapi/v3/userTrades (weight 5). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted); optional limit default 100, start_time, end_time epoch ms, recv_window (ms, forwarded as recvWindow). Gotcha: if no time range is sent the last 7 days are returned; max span is 7 days."""
+            return t.get_my_trades(account_id, symbol, limit, start_time, end_time, recv_window)
 
         @self.mcp.tool
         def set_leverage(account_id: str, symbol: str, leverage: int) -> Dict[str, Any]:
@@ -296,15 +675,82 @@ NOTES
         def create_spot_order(
             account_id: str,
             symbol: str,
-            side: str,
-            order_type: str,
-            quantity: Optional[float] = None,
-            quote_order_qty: Optional[float] = None,
-            price: Optional[float] = None,
-            stop_price: Optional[float] = None,
-            time_in_force: Optional[str] = None,
-            new_client_order_id: Optional[str] = None,
-            self_trading_protection_mode: Optional[int] = None,
+            side: Annotated[
+                Side,
+                Field(description="Order direction: BUY or SELL."),
+            ],
+            order_type: Annotated[
+                SpotOrderType,
+                Field(
+                    description=(
+                        "Spot order type: LIMIT, MARKET, STOP, TAKE_PROFIT, "
+                        "STOP_MARKET or TAKE_PROFIT_MARKET. Determines which "
+                        "other parameters are required or forbidden."
+                    )
+                ),
+            ],
+            quantity: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Order quantity in the base asset. Required for LIMIT, "
+                        "STOP, TAKE_PROFIT, STOP_MARKET and TAKE_PROFIT_MARKET; "
+                        "for MARKET use quantity or quote_order_qty."
+                    )
+                ),
+            ] = None,
+            quote_order_qty: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Quote-asset amount; MARKET orders only "
+                        "(alternative to quantity)."
+                    )
+                ),
+            ] = None,
+            price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Order price. Required for LIMIT, STOP and TAKE_PROFIT; "
+                        "forbidden for MARKET, STOP_MARKET and "
+                        "TAKE_PROFIT_MARKET."
+                    )
+                ),
+            ] = None,
+            stop_price: Annotated[
+                Optional[float],
+                Field(
+                    description=(
+                        "Trigger price. Required for STOP, STOP_MARKET, "
+                        "TAKE_PROFIT and TAKE_PROFIT_MARKET; forbidden for "
+                        "LIMIT and MARKET."
+                    )
+                ),
+            ] = None,
+            time_in_force: Annotated[
+                Optional[SpotTimeInForce],
+                Field(
+                    description=(
+                        "GTC, IOC, GTX or HIDDEN. Required for LIMIT and must "
+                        "be omitted for MARKET; other values are rejected on "
+                        "spot."
+                    )
+                ),
+            ] = None,
+            new_client_order_id: Annotated[
+                Optional[str],
+                Field(description="Client order id; must be unique."),
+            ] = None,
+            self_trading_protection_mode: Annotated[
+                Optional[int],
+                Field(
+                    description=(
+                        "Self-trade prevention mode: 1 NONE, 2 CANCEL_TAKER, "
+                        "4 CANCEL_MAKER, 8 CANCEL_BOTH."
+                    )
+                ),
+            ] = None,
         ) -> Dict[str, Any]:
             """Place a spot order and return the order acknowledgment. Hits POST /api/v3/order on the spot base URL (weight 1). Signed spot endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), side BUY/SELL, order_type (LIMIT, MARKET, STOP, TAKE_PROFIT, STOP_MARKET, TAKE_PROFIT_MARKET); optional quantity, quote_order_qty, price, stop_price, time_in_force, new_client_order_id, self_trading_protection_mode. Gotcha: MARKET buys may use quote_order_qty instead of quantity; LIMIT requires time_in_force; MARKET must omit it; FOK is rejected on spot with -1115 INVALID_TIF."""
             return t.create_spot_order(
@@ -416,7 +862,15 @@ NOTES
         @self.mcp.tool
         def set_stp_mode(
             account_id: str,
-            stp_mode: str,
+            stp_mode: Annotated[
+                StpMode,
+                Field(
+                    description=(
+                        "Account-wide STP mode: EXPIRE_TAKER, EXPIRE_MAKER or "
+                        "EXPIRE_BOTH."
+                    )
+                ),
+            ],
         ) -> Any:
             """Set the account-wide self-trade prevention (STP) mode and return {code, msg}. Hits POST /fapi/v3/stpMode (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, stp_mode (EXPIRE_TAKER, EXPIRE_MAKER or EXPIRE_BOTH). Gotcha: applies to every symbol and replaces the current STP setting; confirm with the user before calling."""
             return t.set_stp_mode(account_id, stp_mode)
@@ -464,19 +918,95 @@ NOTES
             )
 
         @self.mcp.tool
+        def cancel_orders(
+            account_id: str,
+            symbol: str,
+            order_id: Optional[int] = None,
+            client_order_id: Optional[str] = None,
+            strategy_id: Optional[int] = None,
+            client_strategy_id: Optional[str] = None,
+            strategy_type: Optional[StrategyType] = None,
+            cancel_all: bool = False,
+            dry_run: bool = False,
+        ) -> Dict[str, Any]:
+            """Cancel futures orders on a symbol in one call, including every leg of an OTO/OCO/OTOCO strategy bracket. There is NO cancelStrategyOrder endpoint in the Aster v3 API, so a bracket is resolved client-side to its sub-order orderIds (journal first, then confirmed with get_strategy_open_order) and each leg is cancelled with DELETE /fapi/v3/order (weight 1 each). A failure on one leg does not abort the remaining legs: the result reports each leg as cancelled or failed with the API message plus an overall_status (cancelled, partial_failure or failed). After the cancels it re-queries open orders for the symbol once and returns still_open / still_open_count so you can verify. Selector: provide EXACTLY ONE of order_id, client_order_id, strategy_id, client_strategy_id or cancel_all=true. dry_run=true returns the resolved list of {method, path, params} it WOULD send and issues NO cancel request (for a bracket the read query to resolve legs still runs). If a strategy order cannot be resolved (no journal record, no id, or the query fails) the result has resolved=false and status=unresolved with a hint to cancel by order_id or call list_known_orders. Signed endpoint: account_id required (EIP-712)."""
+            return t.cancel_orders(
+                account_id=account_id,
+                symbol=symbol,
+                order_id=order_id,
+                client_order_id=client_order_id,
+                strategy_id=strategy_id,
+                client_strategy_id=client_strategy_id,
+                strategy_type=strategy_type,
+                cancel_all=cancel_all,
+                dry_run=dry_run,
+            )
+
+        @self.mcp.tool
         def place_chase_order(
             account_id: str,
             symbol: str,
-            side: str,
+            side: Annotated[
+                Side,
+                Field(description="Order direction: BUY or SELL."),
+            ],
             quantity: float,
-            quantity_unit: str = "BASE",
-            position_side: Optional[str] = None,
-            reduce_only: bool = False,
+            quantity_unit: Annotated[
+                ChaseQuantityUnit,
+                Field(
+                    description=(
+                        "Unit of quantity: BASE (base asset) or QUOTE (quote "
+                        "asset)."
+                    )
+                ),
+            ] = "BASE",
+            position_side: Annotated[
+                Optional[PositionSide],
+                Field(
+                    description=(
+                        "BOTH (one-way mode) or LONG/SHORT (hedge mode); omit "
+                        "in one-way mode."
+                    )
+                ),
+            ] = None,
+            reduce_only: Annotated[
+                bool,
+                Field(
+                    description=(
+                        "Reduce-only flag; forbidden in hedge mode "
+                        "(position_side LONG or SHORT)."
+                    )
+                ),
+            ] = False,
             chase_offset: Optional[float] = None,
-            chase_offset_type: Optional[str] = None,
+            chase_offset_type: Annotated[
+                Optional[ChaseOffsetType],
+                Field(
+                    description=(
+                        "ABSOLUTE (default) or PERCENTAGE; only ABSOLUTE is "
+                        "currently supported for chase_offset."
+                    )
+                ),
+            ] = None,
             max_chase_offset: Optional[float] = None,
-            max_chase_offset_type: Optional[str] = None,
-            time_in_force: Optional[str] = None,
+            max_chase_offset_type: Annotated[
+                Optional[ChaseOffsetType],
+                Field(
+                    description=(
+                        "ABSOLUTE or PERCENTAGE (default ABSOLUTE when "
+                        "max_chase_offset is sent)."
+                    )
+                ),
+            ] = None,
+            time_in_force: Annotated[
+                Optional[TimeInForce],
+                Field(
+                    description=(
+                        "GTC, IOC, GTX or HIDDEN; the API default is GTX "
+                        "(post-only)."
+                    )
+                ),
+            ] = None,
             client_strategy_id: Optional[str] = None,
         ) -> Any:
             """Place a chase strategy order: a BBO-pegged GTX limit order that re-pegs to the best bid/ask until filled or cancelled. Hits POST /fapi/v3/chase (weight 1). Signed endpoint: account_id required (EIP-712). Required args: account_id, symbol (BTCUSDT; BTC/USDT accepted), side, quantity (quantity_unit BASE by default); optional position_side, reduce_only, chase_offset, chase_offset_type, max_chase_offset, max_chase_offset_type, time_in_force, client_strategy_id. Gotcha: inspect it through get_strategy_open_order or update_chase_order; client_strategy_id max 28 chars."""
@@ -494,7 +1024,15 @@ NOTES
             strategy_id: Optional[int] = None,
             client_strategy_id: Optional[str] = None,
             quantity: Optional[float] = None,
-            quantity_unit: Optional[str] = None,
+            quantity_unit: Annotated[
+                Optional[ChaseQuantityUnit],
+                Field(
+                    description=(
+                        "BASE or QUOTE; mandatory when quantity is sent to "
+                        "update_chase_order."
+                    )
+                ),
+            ] = None,
             chase_offset: Optional[float] = None,
             max_chase_offset: Optional[float] = None,
             query: bool = False,
@@ -526,74 +1064,24 @@ NOTES
             return t.get_spot_open_order(account_id, symbol, order_id, orig_client_order_id)
 
         @self.mcp.tool
-        def place_bracket_order(
-            account_id: str,
-            symbol: str,
-            side: str,
-            quantity: float,
-            entry_type: str,
-            price: Optional[float] = None,
-            take_profit_price: Optional[float] = None,
-            stop_loss_price: Optional[float] = None,
-            position_side: Optional[str] = None,
-            working_type: str = "MARK_PRICE",
-            price_protect: bool = True,
-            time_in_force: str = "GTC",
-            reduce_only: bool = False,
-            client_strategy_id: Optional[str] = None,
-            entry_client_order_id: Optional[str] = None,
-        ) -> Any:
-            """Place a bracket strategy order: one entry order plus an optional take-profit and an optional stop-loss that are spawned automatically when the entry fills. This is the tool an AI agent should normally use to open a position with attached TP/SL. If you need OCO-only, a trailing-stop leg, a BBO-pegged leg, or custom trigger wiring, use place_strategy_order instead.
-
-ENDPOINT AND AUTH
-- Hits POST /fapi/v3/placeStrategyOrder (weight 50). Signed endpoint: account_id is required (EIP-712).
-
-HOW IT WORKS
-- The entry is sub-order 1 (firstDrivenId "1", firstDrivenOn "FILLED", firstTrigger "PLACE_ORDER"). The exit legs are placed only after the entry fills. TP and SL are NOT live until the entry fills, so do not poll for them before the entry has filled.
-- If both take_profit_price and stop_loss_price are given, the strategy is OTOCO with 3 legs (entry, TP, SL). The exit legs are wired as one-cancels-the-other using the second-trigger fields: the TP leg (strategySubId "2") emits secondDrivenId "3", secondDrivenOn "FILLED", secondTrigger "CANCEL_ORDER"; the SL leg (strategySubId "3") emits secondDrivenId "2", secondDrivenOn "FILLED", secondTrigger "CANCEL_ORDER". So a TP fill cancels the SL and an SL fill cancels the TP. The entry leg keeps firstDrivenId "1", firstDrivenOn "FILLED", firstTrigger "PLACE_ORDER". For the 2-leg OTO case the single exit leg carries no second-trigger fields.
-- If only one of take_profit_price / stop_loss_price is given, the strategy is OTO with 2 legs.
-- Exit legs are always the opposite side of the entry (SELL exits for a BUY entry, BUY exits for a SELL entry), use TAKE_PROFIT_MARKET / STOP_MARKET with stopPrice equal to the price you pass, and set closePosition "true". Because closePosition is true there is NO quantity on the exit legs: closePosition=true closes the WHOLE position when triggered (not just the entry quantity). Do not send quantity with closePosition.
-
-ARGUMENTS
-Mandatory:
-- account_id: configured account id.
-- symbol: trading pair, e.g. BTCUSDT (BTC/USDT is also accepted).
-- side: "BUY" or "SELL".
-- quantity: entry order quantity in the base asset.
-- entry_type: "LIMIT" or "MARKET".
-- At least one of take_profit_price / stop_loss_price.
-Optional:
-- price: limit price; required when entry_type is "LIMIT" (must be omitted for MARKET).
-- take_profit_price / stop_loss_price: trigger price for the exit legs.
-- position_side: "BOTH", "LONG" or "SHORT"; omit in one-way mode.
-- working_type: "MARK_PRICE" (default) or "CONTRACT_PRICE" for the exit legs. working_type="MARK_PRICE" together with price_protect=True is the recommended default because it survives wick-through-last-price stops.
-- price_protect: bool, default True. When true, a stop/TP leg only triggers if the difference between mark price and last (contract) price is within the symbol's triggerProtect band from exchangeInfo; outside that band the trigger is deferred. price_protect only acts within that band.
-- time_in_force: "GTC" (default), "GTX" or "HIDDEN" for LIMIT entries. IOC and FOK are NOT supported and are rejected.
-- reduce_only: bool, default False; applied to the entry leg.
-- client_strategy_id: optional client-assigned strategy id returned on the order.
-- entry_client_order_id: optional clientOrderId for the entry leg.
-
-RATE LIMIT AND RESPONSE
-- Weight 50 per call (same for update_strategy_order). Queries (get_strategy_open_order / get_strategy_history_order) cost weight 5. Do not poll in a tight loop given the weight-50 cost.
-- An HTTP 200 response is NOT automatically success: read failureCode in the returned JSON. A non-zero failureCode (for example -4142, an exit leg that would trigger immediately) means the strategy was rejected; this tool raises an error with the code and failureReason instead of returning a silent success.
-
-HOW TO VERIFY
-- After placing, call get_strategy_open_order with the strategyType returned here plus the strategyId or clientStrategyId returned by the place call."""
-            return t.place_bracket_order(
-                account_id, symbol, side, quantity, entry_type, price,
-                take_profit_price, stop_loss_price, position_side, working_type,
-                price_protect, time_in_force, reduce_only, client_strategy_id,
-                entry_client_order_id,
-            )
-
-        @self.mcp.tool
         def place_strategy_order(
             account_id: str,
-            strategy_type: str,
-            sub_orders: List[Dict[str, Any]],
+            strategy_type: Annotated[
+                StrategyType,
+                Field(
+                    description=(
+                        "Strategy type: OTO, OCO or OTOCO. OTO and OCO require "
+                        "exactly 2 sub-orders; OTOCO requires exactly 3."
+                    )
+                ),
+            ],
+            sub_orders: Annotated[
+                List[Dict[str, Any]],
+                Field(description=_STRATEGY_SUB_ORDERS_DESCRIPTION),
+            ],
             client_strategy_id: Optional[str] = None,
         ) -> Any:
-            """Place a raw strategy order (OTO, OCO or OTOCO) from caller-supplied sub-orders. This is the low-level escape hatch; normally use place_bracket_order for an entry + TP + SL bracket. Use this tool when you need OCO-only, a TRAILING_STOP_MARKET leg (activationPrice / callbackRate), a BBO-pegged leg (pegPriceType with price "0"), or custom first*/second* trigger wiring.
+            """Place a raw strategy order (OTO, OCO or OTOCO) from caller-supplied sub-orders. This is the low-level escape hatch; normally use create_order with take_profit_price/stop_loss_price for an entry + TP + SL bracket. Use this tool when you need OCO-only, a TRAILING_STOP_MARKET leg (activationPrice / callbackRate), a BBO-pegged leg (pegPriceType with price "0"), or custom first*/second* trigger wiring.
 
 ENDPOINT AND AUTH
 - Hits POST /fapi/v3/placeStrategyOrder (weight 50). Required args: account_id, strategy_type, sub_orders. Signed endpoint: account_id is required (EIP-712).
@@ -620,8 +1108,18 @@ NOTES
         def update_strategy_order(
             account_id: str,
             strategy_id: int,
-            strategy_type: str,
-            sub_orders: List[Dict[str, Any]],
+            strategy_type: Annotated[
+                StrategyType,
+                Field(
+                    description=(
+                        "Strategy type: OTO, OCO or OTOCO."
+                    )
+                ),
+            ],
+            sub_orders: Annotated[
+                List[Dict[str, Any]],
+                Field(description=_STRATEGY_UPDATE_SUB_ORDERS_DESCRIPTION),
+            ],
         ) -> Any:
             """Update one or more sub-orders of an existing strategy order in place. Returns a list with one result per updated sub-order. This is the ONLY way to change workingType, priceProtect or stopPrice on an existing bracket leg in place: the plain PUT /fapi/v3/order endpoint supports LIMIT orders only and cannot modify those fields.
 
@@ -643,9 +1141,41 @@ NOTES
             )
 
         @self.mcp.tool
+        def replace_strategy_legs(
+            account_id: str,
+            symbol: str,
+            new_price: float,
+            strategy_id: Optional[int] = None,
+            client_strategy_id: Optional[str] = None,
+            strategy_type: Optional[StrategyType] = None,
+            strategy_sub_id: Optional[int] = None,
+            role: Optional[Literal["take_profit", "stop_loss"]] = None,
+            dry_run: bool = False,
+        ) -> Dict[str, Any]:
+            """Change the trigger price of an existing take-profit or stop-loss exit leg of an active strategy order. PUT /fapi/v3/order (modify_order) is LIMIT-only and cannot amend a conditional exit leg, so this re-fetches the current strategy order via get_strategy_open_order (weight 5), rebuilds the selected leg reusing its existing fields (closePosition/quantity/reduceOnly/workingType/priceProtect/... etc.) with the new stopPrice, validates the leg through order_rules.validate_strategy_update_leg, and calls POST /fapi/v3/updateStrategyOrder (weight 50). Select the leg by EXACTLY ONE of strategy_sub_id (the leg's strategySubId) or role (take_profit | stop_loss, resolved from the live strategy order's order types). Select the strategy by EXACTLY ONE of strategy_id or client_strategy_id; strategy_type is taken from the journal when omitted, otherwise pass OTO/OCO/OTOCO. dry_run=true returns the exact leg payload it would send and sends no update request. If the requested role is not present, the error lists the roles that are. Signed endpoint: account_id required (EIP-712)."""
+            return t.replace_strategy_legs(
+                account_id=account_id,
+                symbol=symbol,
+                new_price=new_price,
+                strategy_id=strategy_id,
+                client_strategy_id=client_strategy_id,
+                strategy_type=strategy_type,
+                strategy_sub_id=strategy_sub_id,
+                role=role,
+                dry_run=dry_run,
+            )
+
+        @self.mcp.tool
         def get_strategy_open_order(
             account_id: str,
-            strategy_type: str,
+            strategy_type: Annotated[
+                StrategyType,
+                Field(
+                    description=(
+                        "Strategy type filter: OTO, OCO or OTOCO."
+                    )
+                ),
+            ],
             strategy_id: Optional[int] = None,
             client_strategy_id: Optional[str] = None,
         ) -> Any:
@@ -668,7 +1198,14 @@ Weight 5 per call. An HTTP 200 is not the same as a filled order: check each sub
         @self.mcp.tool
         def get_strategy_history_order(
             account_id: str,
-            strategy_type: str,
+            strategy_type: Annotated[
+                StrategyType,
+                Field(
+                    description=(
+                        "Strategy type filter: OTO, OCO or OTOCO."
+                    )
+                ),
+            ],
             strategy_id: Optional[int] = None,
             client_strategy_id: Optional[str] = None,
             start_time: Optional[int] = None,
@@ -785,7 +1322,15 @@ EXAMPLE
             symbol: str,
             amount: float,
             type: int = 1,
-            position_side: Optional[str] = None,
+            position_side: Annotated[
+                Optional[PositionSide],
+                Field(
+                    description=(
+                        "BOTH (one-way mode) or LONG/SHORT (hedge mode); omit "
+                        "in one-way mode."
+                    )
+                ),
+            ] = None,
             client_tran_id: Optional[str] = None,
         ) -> Any:
             """Add to or reduce the margin of an ISOLATED position. Use this to manually top up (add margin) or withdraw (reduce margin) isolated margin on an open position. It does not work on cross-margined positions: only isolated symbols are supported. Confirm with the user before calling because it moves account funds.
@@ -851,7 +1396,15 @@ EXAMPLE
             price: float,
             order_id: Optional[int] = None,
             orig_client_order_id: Optional[str] = None,
-            side: Optional[str] = None,
+            side: Annotated[
+                Optional[Side],
+                Field(
+                    description=(
+                        "BUY or SELL; optional and only validated against the "
+                        "order's actual side (it does not change the side)."
+                    )
+                ),
+            ] = None,
         ) -> Any:
             """Amend an existing open LIMIT order in place (single-order amend). This changes the order's quantity and/or price WITHOUT cancelling and re-placing it. Use it when you want to adjust a resting LIMIT order. It CANNOT be used to change the trigger price, workingType or priceProtect of a conditional order (see IMPORTANT).
 
@@ -909,7 +1462,15 @@ EXAMPLE
         def get_force_orders(
             account_id: str,
             symbol: Optional[str] = None,
-            auto_close_type: Optional[str] = None,
+            auto_close_type: Annotated[
+                Optional[ForceOrderAutoCloseType],
+                Field(
+                    description=(
+                        "Auto-close type filter: LIQUIDATION or ADL; omit for "
+                        "both."
+                    )
+                ),
+            ] = None,
             start_time: Optional[int] = None,
             end_time: Optional[int] = None,
             limit: int = 50,

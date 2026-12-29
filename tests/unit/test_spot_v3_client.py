@@ -282,7 +282,9 @@ def test_create_order_quantity_and_quote_qty_only_when_provided():
 def test_create_order_omits_unprovided_optional_params():
     client = _make_client()
     signed = _spy_signed(client)
-    client.create_order("ASTERUSDT", "BUY", "LIMIT", quantity=1, price=10)
+    client.create_order(
+        "ASTERUSDT", "BUY", "LIMIT", quantity=1, price=10, time_in_force="GTC"
+    )
     keys = _param_keys(signed[0])
     assert "quoteOrderQty" not in keys
     assert "stopPrice" not in keys

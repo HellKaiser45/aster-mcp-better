@@ -25,6 +25,7 @@ import requests
 from typing import Any, Dict, List, Optional
 
 from . import __version__
+from .order_rules import OrderSpecError, build_spot_order_params
 from .signing import EIP712Signer
 
 _MAX_ATTEMPTS = 3
@@ -262,6 +263,10 @@ class AsterSpotClientV3:
             )
         if recv_window is not None:
             params["recvWindow"] = str(recv_window)
+        try:
+            params = build_spot_order_params(order_type.upper(), params)
+        except OrderSpecError as exc:
+            raise ValueError(str(exc)) from exc
         return self._request("POST", "/api/v3/order", signed=True, params=params)
 
     def cancel_order(

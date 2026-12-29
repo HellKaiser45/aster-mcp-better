@@ -18,6 +18,13 @@ import requests
 from typing import Any, Dict, List, Optional
 
 from . import __version__
+from .order_rules import (
+    OrderSpecError,
+    build_futures_order_params,
+    validate_strategy_order,
+    validate_strategy_sub_order,
+    validate_strategy_update_leg,
+)
 from .signing import EIP712Signer
 
 _MAX_ATTEMPTS = 3
@@ -41,6 +48,81 @@ def _retry_delay(attempt: int, resp: Any) -> float:
             pass
     delay = min(_RETRY_MAX_DELAY, _RETRY_BASE_DELAY * (2 ** (attempt - 1)))
     return delay + random.uniform(0, 0.05)
+
+
+def build_create_order_params(
+    symbol: str,
+    side: str,
+    order_type: str,
+    quantity: Optional[float] = None,
+    price: Optional[float] = None,
+    stop_price: Optional[float] = None,
+    time_in_force: str = "GTC",
+    reduce_only: bool = False,
+    new_client_order_id: Optional[str] = None,
+    recv_window: Optional[int] = None,
+    close_position: bool = False,
+    working_type: Optional[str] = None,
+    price_protect: bool = False,
+    position_side: Optional[str] = None,
+    activation_price: Optional[float] = None,
+    callback_rate: Optional[float] = None,
+    new_order_resp_type: Optional[str] = None,
+    nonce_window: Optional[int] = None,
+    peg_price_type: Optional[str] = None,
+    stp_mode: Optional[str] = None,
+) -> Any:
+    """Validate and return the cleaned /fapi/v3/order wire payload."""
+    ot = order_type.upper()
+    params: Dict[str, Any] = {
+        "symbol": symbol,
+        "side": side.upper(),
+        "type": ot,
+    }
+    if position_side:
+        params["positionSide"] = position_side.upper()
+
+    if ot in ("LIMIT", "STOP", "TAKE_PROFIT"):
+        params["timeInForce"] = time_in_force
+
+    if close_position:
+        params["closePosition"] = "true"
+    else:
+        if reduce_only:
+            params["reduceOnly"] = "true"
+        if quantity is not None:
+            params["quantity"] = str(quantity)
+
+    if price is not None:
+        params["price"] = str(price)
+    if stop_price is not None:
+        params["stopPrice"] = str(stop_price)
+    if new_client_order_id:
+        params["newClientOrderId"] = new_client_order_id
+    if working_type:
+        params["workingType"] = working_type
+    if price_protect:
+        params["priceProtect"] = "true"
+    if activation_price is not None:
+        params["activationPrice"] = str(activation_price)
+    if callback_rate is not None:
+        params["callbackRate"] = str(callback_rate)
+    if new_order_resp_type:
+        params["newOrderRespType"] = new_order_resp_type
+    if peg_price_type:
+        params["pegPriceType"] = peg_price_type
+    if stp_mode:
+        params["stpMode"] = stp_mode
+    if recv_window is not None:
+        params["recvWindow"] = str(recv_window)
+    if nonce_window is not None:
+        params["nonceWindow"] = str(nonce_window)
+
+    try:
+        params = build_futures_order_params(ot, params, endpoint="order")
+    except OrderSpecError as exc:
+        raise ValueError(str(exc)) from exc
+    return params
 
 
 class AsterClientV3:
@@ -281,6 +363,52 @@ class AsterClientV3:
         return self._request("POST", "/fapi/v3/stpMode", signed=True, params=params)
 
     # ---------- trading (requires signature) ----------
+    def build_create_order_params(
+        self,
+        symbol: str,
+        side: str,
+        order_type: str,
+        quantity: Optional[float] = None,
+        price: Optional[float] = None,
+        stop_price: Optional[float] = None,
+        time_in_force: str = "GTC",
+        reduce_only: bool = False,
+        new_client_order_id: Optional[str] = None,
+        recv_window: Optional[int] = None,
+        close_position: bool = False,
+        working_type: Optional[str] = None,
+        price_protect: bool = False,
+        position_side: Optional[str] = None,
+        activation_price: Optional[float] = None,
+        callback_rate: Optional[float] = None,
+        new_order_resp_type: Optional[str] = None,
+        nonce_window: Optional[int] = None,
+        peg_price_type: Optional[str] = None,
+        stp_mode: Optional[str] = None,
+    ) -> Any:
+        return build_create_order_params(
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            price=price,
+            stop_price=stop_price,
+            time_in_force=time_in_force,
+            reduce_only=reduce_only,
+            new_client_order_id=new_client_order_id,
+            recv_window=recv_window,
+            close_position=close_position,
+            working_type=working_type,
+            price_protect=price_protect,
+            position_side=position_side,
+            activation_price=activation_price,
+            callback_rate=callback_rate,
+            new_order_resp_type=new_order_resp_type,
+            nonce_window=nonce_window,
+            peg_price_type=peg_price_type,
+            stp_mode=stp_mode,
+        )
+
     def create_order(
         self,
         symbol: str,
@@ -301,52 +429,31 @@ class AsterClientV3:
         callback_rate: Optional[float] = None,
         new_order_resp_type: Optional[str] = None,
         nonce_window: Optional[int] = None,
+        peg_price_type: Optional[str] = None,
+        stp_mode: Optional[str] = None,
     ) -> Any:
-        ot = order_type.upper()
-        params: Dict[str, Any] = {
-            "symbol": symbol,
-            "side": side.upper(),
-            "type": ot,
-        }
-        if position_side:
-            params["positionSide"] = position_side.upper()
-
-        if ot in ("LIMIT", "STOP", "TAKE_PROFIT"):
-            params["timeInForce"] = time_in_force
-
-        if close_position:
-            if ot not in ("STOP_MARKET", "TAKE_PROFIT_MARKET"):
-                raise ValueError(
-                    "closePosition=true is only valid for STOP_MARKET or "
-                    "TAKE_PROFIT_MARKET orders"
-                )
-            params["closePosition"] = "true"
-        else:
-            if reduce_only:
-                params["reduceOnly"] = "true"
-            if quantity is not None:
-                params["quantity"] = str(quantity)
-
-        if price is not None:
-            params["price"] = str(price)
-        if stop_price is not None:
-            params["stopPrice"] = str(stop_price)
-        if new_client_order_id:
-            params["newClientOrderId"] = new_client_order_id
-        if working_type:
-            params["workingType"] = working_type
-        if price_protect:
-            params["priceProtect"] = "true"
-        if activation_price is not None:
-            params["activationPrice"] = str(activation_price)
-        if callback_rate is not None:
-            params["callbackRate"] = str(callback_rate)
-        if new_order_resp_type:
-            params["newOrderRespType"] = new_order_resp_type
-        if recv_window is not None:
-            params["recvWindow"] = str(recv_window)
-        if nonce_window is not None:
-            params["nonceWindow"] = str(nonce_window)
+        params = self.build_create_order_params(
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            price=price,
+            stop_price=stop_price,
+            time_in_force=time_in_force,
+            reduce_only=reduce_only,
+            new_client_order_id=new_client_order_id,
+            recv_window=recv_window,
+            close_position=close_position,
+            working_type=working_type,
+            price_protect=price_protect,
+            position_side=position_side,
+            activation_price=activation_price,
+            callback_rate=callback_rate,
+            new_order_resp_type=new_order_resp_type,
+            nonce_window=nonce_window,
+            peg_price_type=peg_price_type,
+            stp_mode=stp_mode,
+        )
         return self._request("POST", "/fapi/v3/order", signed=True, params=params)
 
     def cancel_order(
@@ -481,7 +588,16 @@ class AsterClientV3:
 
     # ---------- batch orders ----------
     def place_batch_orders(self, orders: List[Dict[str, Any]]) -> Any:
-        params = {"batchOrders": json.dumps(orders, separators=(",", ":"))}
+        validated: List[Dict[str, Any]] = []
+        for order in orders:
+            ot = order.get("type") if isinstance(order, dict) else None
+            try:
+                validated.append(
+                    build_futures_order_params(ot, order, endpoint="batch")
+                )
+            except OrderSpecError as exc:
+                raise ValueError(str(exc)) from exc
+        params = {"batchOrders": json.dumps(validated, separators=(",", ":"))}
         return self._request("POST", "/fapi/v3/batchOrders", signed=True, params=params)
 
     def modify_batch_orders(self, orders: List[Dict[str, Any]]) -> Any:
@@ -585,8 +701,13 @@ class AsterClientV3:
         sub_orders: List[Dict[str, Any]],
         client_strategy_id: Optional[str] = None,
     ) -> Any:
+        try:
+            validate_strategy_order(strategy_type, sub_orders)
+        except OrderSpecError as exc:
+            raise ValueError(str(exc)) from exc
+        st = strategy_type.upper()
         params: Dict[str, Any] = {
-            "strategyType": strategy_type.upper(),
+            "strategyType": st,
             "subOrderList": json.dumps(sub_orders, separators=(",", ":")),
         }
         if client_strategy_id:
@@ -599,6 +720,11 @@ class AsterClientV3:
         strategy_type: str,
         sub_orders: List[Dict[str, Any]],
     ) -> Any:
+        try:
+            for leg in sub_orders:
+                validate_strategy_update_leg(leg, strategy_type)
+        except OrderSpecError as exc:
+            raise ValueError(str(exc)) from exc
         params: Dict[str, Any] = {
             "strategyId": str(strategy_id),
             "strategyType": strategy_type.upper(),

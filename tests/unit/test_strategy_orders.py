@@ -94,18 +94,18 @@ def _tools_with_client(fake):
     return tools
 
 
-# --- place_bracket_order: OTOCO -------------------------------------------
+# --- create_order bracket routing: OTOCO -----------------------------------
 
 
 def test_bracket_both_tp_and_sl_builds_otoco_three_legs():
     fake = _FakeClient()
     tools = _tools_with_client(fake)
-    tools.place_bracket_order(
+    tools.create_order(
         account_id="main",
         symbol="BTC/USDT",
         side="BUY",
+        order_type="LIMIT",
         quantity=0.01,
-        entry_type="LIMIT",
         price=50000,
         take_profit_price=52000,
         stop_loss_price=48000,
@@ -170,12 +170,12 @@ def test_bracket_both_tp_and_sl_builds_otoco_three_legs():
 def test_bracket_sell_entry_exits_are_buy():
     fake = _FakeClient()
     tools = _tools_with_client(fake)
-    tools.place_bracket_order(
+    tools.create_order(
         account_id="main",
         symbol="BTCUSDT",
         side="SELL",
+        order_type="MARKET",
         quantity=1,
-        entry_type="MARKET",
         take_profit_price=90,
         stop_loss_price=110,
     )
@@ -188,18 +188,18 @@ def test_bracket_sell_entry_exits_are_buy():
     assert legs[2]["side"] == "BUY"
 
 
-# --- place_bracket_order: OTO ----------------------------------------------
+# --- create_order bracket routing: OTO -------------------------------------
 
 
 def test_bracket_only_sl_builds_oto_two_legs():
     fake = _FakeClient()
     tools = _tools_with_client(fake)
-    tools.place_bracket_order(
+    tools.create_order(
         account_id="main",
         symbol="BTCUSDT",
         side="BUY",
+        order_type="MARKET",
         quantity=0.5,
-        entry_type="MARKET",
         stop_loss_price=40000,
     )
     call = fake.calls[0]
@@ -217,29 +217,32 @@ def test_bracket_only_sl_builds_oto_two_legs():
         assert "secondTrigger" not in leg
 
 
-def test_bracket_requires_at_least_one_exit_leg():
+def test_exit_quantity_requires_tp_or_sl():
     fake = _FakeClient()
     tools = _tools_with_client(fake)
-    with pytest.raises(ValueError):
-        tools.place_bracket_order(
+    with pytest.raises(ValueError) as exc:
+        tools.create_order(
             account_id="main",
             symbol="BTCUSDT",
             side="BUY",
+            order_type="MARKET",
             quantity=1,
-            entry_type="MARKET",
+            exit_quantity=0.5,
         )
+    assert "exit_quantity" in str(exc.value)
+    assert fake.calls == []
 
 
 def test_bracket_limit_requires_price():
     fake = _FakeClient()
     tools = _tools_with_client(fake)
     with pytest.raises(ValueError):
-        tools.place_bracket_order(
+        tools.create_order(
             account_id="main",
             symbol="BTCUSDT",
             side="BUY",
+            order_type="LIMIT",
             quantity=1,
-            entry_type="LIMIT",
             stop_loss_price=90,
         )
 
@@ -249,12 +252,12 @@ def test_bracket_rejects_ioc_and_fok(tif):
     fake = _FakeClient()
     tools = _tools_with_client(fake)
     with pytest.raises(ValueError) as exc:
-        tools.place_bracket_order(
+        tools.create_order(
             account_id="main",
             symbol="BTCUSDT",
             side="BUY",
+            order_type="LIMIT",
             quantity=1,
-            entry_type="LIMIT",
             price=100,
             stop_loss_price=90,
             time_in_force=tif,
@@ -275,12 +278,12 @@ def test_place_failure_code_on_200_raises_with_code():
     )
     tools = _tools_with_client(fake)
     with pytest.raises(RuntimeError) as exc:
-        tools.place_bracket_order(
+        tools.create_order(
             account_id="main",
             symbol="BTCUSDT",
             side="BUY",
+            order_type="MARKET",
             quantity=1,
-            entry_type="MARKET",
             take_profit_price=90,
         )
     assert "-4142" in str(exc.value)
@@ -313,10 +316,34 @@ def test_update_failure_code_in_list_on_200_raises_with_code():
                     "side": "SELL",
                     "type": "STOP_MARKET",
                     "stopPrice": "40000",
+                    "quantity": "1",
                 }
             ],
         )
     assert "-4142" in str(exc.value)
+
+
+def test_update_strategy_order_allows_partial_stop_price_only_update():
+    fake = _FakeClient(response=[{"strategyId": 7, "failureCode": 0}])
+    tools = _tools_with_client(fake)
+    tools.update_strategy_order(
+        account_id="main",
+        strategy_id=7,
+        strategy_type="OTO",
+        sub_orders=[
+            {
+                "strategySubId": "2",
+                "securityType": "USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "side": "SELL",
+                "type": "STOP",
+                "stopPrice": "40000",
+            }
+        ],
+    )
+    call = fake.calls[0]
+    assert call["method"] == "update_strategy_order"
+    assert call["sub_orders"][0]["stopPrice"] == "40000"
 
 
 def test_place_zero_failure_code_string_is_success():
@@ -332,6 +359,7 @@ def test_place_zero_failure_code_string_is_success():
                 "symbol": "BTCUSDT",
                 "side": "BUY",
                 "type": "MARKET",
+                "quantity": "1",
             },
             {
                 "strategySubId": "2",
@@ -340,6 +368,7 @@ def test_place_zero_failure_code_string_is_success():
                 "side": "SELL",
                 "type": "STOP_MARKET",
                 "stopPrice": "90",
+                "quantity": "1",
             },
         ],
     )
@@ -360,6 +389,7 @@ def test_place_strategy_order_cardinality_validation():
             "symbol": "BTCUSDT",
             "side": "BUY",
             "type": "MARKET",
+            "quantity": "1",
         },
         {
             "strategySubId": "2",
@@ -367,6 +397,8 @@ def test_place_strategy_order_cardinality_validation():
             "symbol": "BTCUSDT",
             "side": "SELL",
             "type": "STOP_MARKET",
+            "stopPrice": "90",
+            "quantity": "1",
         },
     ]
     # OTO with 2 is fine.
@@ -382,6 +414,8 @@ def test_place_strategy_order_cardinality_validation():
             "symbol": "BTCUSDT",
             "side": "SELL",
             "type": "TAKE_PROFIT_MARKET",
+            "stopPrice": "95",
+            "quantity": "1",
         }
     ]
     with pytest.raises(ValueError):
@@ -398,6 +432,7 @@ def test_place_strategy_order_requires_mandatory_fields():
             "symbol": "BTCUSDT",
             "side": "BUY",
             "type": "MARKET",
+            "quantity": "1",
         },
         {
             "strategySubId": "2",
@@ -421,6 +456,7 @@ def test_place_strategy_order_rejects_non_sequential_sub_ids():
             "symbol": "BTCUSDT",
             "side": "BUY",
             "type": "MARKET",
+            "quantity": "1",
         },
         {
             "strategySubId": "3",
@@ -428,6 +464,8 @@ def test_place_strategy_order_rejects_non_sequential_sub_ids():
             "symbol": "BTCUSDT",
             "side": "SELL",
             "type": "STOP_MARKET",
+            "stopPrice": "90",
+            "quantity": "1",
         },
     ]
     with pytest.raises(ValueError):
