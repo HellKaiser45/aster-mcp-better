@@ -19,8 +19,9 @@ Sources:
 
 from __future__ import annotations
 
+import copy
 import re
-from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 # ---------------------------------------------------------------------------
 # Error type
@@ -143,6 +144,18 @@ DRIVEN_ON: Tuple[str, ...] = (
     "EXPIRED",
 )
 TRIGGER: Tuple[str, ...] = ("PLACE_ORDER", "CANCEL_ORDER")
+
+# Server-filled defaults for the On/Trigger half of the strategy trigger wiring.
+STRATEGY_TRIGGER_DEFAULTS: Dict[str, str] = {
+    "firstDrivenOn": "FILLED",
+    "firstTrigger": "PLACE_ORDER",
+    "secondDrivenOn": "NEW",
+    "secondTrigger": "PLACE_ORDER",
+}
+STRATEGY_TRIGGER_DRIVEN_IDS: Tuple[str, ...] = (
+    "firstDrivenId",
+    "secondDrivenId",
+)
 
 # Place Strategy Order sub-order securityType.
 SECURITY_TYPE: Tuple[str, ...] = ("USDT_FUTURES", "COIN_FUTURES", "OPTIONS")
@@ -312,7 +325,6 @@ _LEG_ALLOWED_FIELDS = frozenset(
         "workingType",
         "reduceOnly",
         "closePosition",
-        "priceProtect",
         "clientOrderId",
         "activationPrice",
         "callbackRate",
@@ -520,12 +532,6 @@ def _cross_rules(
                 "quantity",
                 "quantity cannot be combined with closePosition=true",
             )
-        if reduce_only:
-            raise _err(
-                "reduceOnly",
-                "reduceOnly cannot be combined with closePosition=true",
-            )
-
     if reduce_only:
         ps = active.get("positionSide")
         if isinstance(ps, str) and ps.upper() in ("LONG", "SHORT"):
@@ -684,6 +690,62 @@ def build_futures_order_params(
 # ---------------------------------------------------------------------------
 
 
+def _coerce_flag_bool(param: str, value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in ("true", "1"):
+            return True
+        if v in ("false", "0"):
+            return False
+    raise _err(
+        param,
+        f"must be a boolean or 'true'/'false'/'1'/'0'; got {value!r}",
+        ("true", "false"),
+    )
+
+
+def normalize_strategy_legs(
+    strategy_type: str, legs: Iterable[Mapping[str, Any]]
+) -> List[dict]:
+    """Deep-copy strategy legs and coerce the flag fields to real bools."""
+    _normalize_order_type(strategy_type, STRATEGY_TYPE, param_name="strategyType")
+    normalized: List[dict] = []
+    for leg in legs:
+        if not isinstance(leg, Mapping):
+            raise _err("leg", "strategy sub-order must be a mapping/dict")
+        out = copy.deepcopy(dict(leg))
+        for field in ("closePosition", "reduceOnly"):
+            if field in out and out[field] is not None:
+                out[field] = _coerce_flag_bool(field, out[field])
+        normalized.append(out)
+    return normalized
+
+
+def wire_strategy_triggers(
+    strategy_type: str, legs: Sequence[Mapping[str, Any]]
+) -> List[dict]:
+    """Fill the strategy trigger wiring without overwriting caller values."""
+    _normalize_order_type(strategy_type, STRATEGY_TYPE, param_name="strategyType")
+    leg_list: List[dict] = [copy.deepcopy(dict(leg)) for leg in legs]
+    if not leg_list:
+        return leg_list
+    first_id = leg_list[0].get("strategySubId")
+    second_id = (
+        leg_list[1].get("strategySubId") if len(leg_list) > 1 else None
+    )
+    driven_values = {"firstDrivenId": first_id, "secondDrivenId": second_id}
+    for leg in leg_list:
+        for key, val in driven_values.items():
+            if val is not None and leg.get(key) is None:
+                leg[key] = val
+        for key, default in STRATEGY_TRIGGER_DEFAULTS.items():
+            if leg.get(key) is None:
+                leg[key] = default
+    return leg_list
+
+
 def validate_strategy_sub_order(leg: Mapping[str, Any], strategy_type: str) -> None:
     """Validate one sub-order leg of a strategy order."""
     _normalize_order_type(strategy_type, STRATEGY_TYPE, param_name="strategyType")
@@ -723,9 +785,7 @@ def validate_strategy_sub_order(leg: Mapping[str, Any], strategy_type: str) -> N
     mandatory = _LEG_TYPE_MANDATORY[ot]
     _check_mandatory(active, mandatory, f"{ot} strategy leg")
 
-    bools = _parse_flag_params(
-        active, ("closePosition", "reduceOnly", "priceProtect")
-    )
+    bools = _parse_flag_params(active, ("closePosition", "reduceOnly"))
     _cross_rules(
         ot,
         active,
@@ -780,9 +840,7 @@ def validate_strategy_update_leg(
     if "secondTrigger" in active:
         _check_enum("secondTrigger", active["secondTrigger"], TRIGGER)
 
-    bools = _parse_flag_params(
-        active, ("closePosition", "reduceOnly", "priceProtect")
-    )
+    bools = _parse_flag_params(active, ("closePosition", "reduceOnly"))
     _cross_rules(
         ot,
         active,
@@ -832,6 +890,28 @@ def validate_strategy_order(
                 "(sequential, matching array position); "
                 f"got {leg.get('strategySubId')!r}",
             )
+    sub_ids = sorted(
+        {str(leg.get("strategySubId")) for leg in legs if isinstance(leg, Mapping)}
+    )
+    for leg in legs:
+        if not isinstance(leg, Mapping):
+            continue
+        for driven in STRATEGY_TRIGGER_DRIVEN_IDS:
+            value = leg.get(driven)
+            if value is None or str(value).strip() == "":
+                raise _err(
+                    driven,
+                    f"{driven} is required on every strategy leg and must be "
+                    f"one of the strategy's sub ids {sub_ids}",
+                    sub_ids,
+                )
+            if str(value) not in sub_ids:
+                raise _err(
+                    driven,
+                    f"{driven} must be one of the strategy's sub ids "
+                    f"{sub_ids}; got {value!r}",
+                    sub_ids,
+                )
 
 
 def is_valid_strategy_order(

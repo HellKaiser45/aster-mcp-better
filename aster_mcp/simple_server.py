@@ -74,16 +74,15 @@ ChaseQuantityUnit = Literal["BASE", "QUOTE"]
 ChaseOffsetType = Literal["ABSOLUTE", "PERCENTAGE"]
 
 _STRATEGY_SUB_ORDERS_DESCRIPTION = (
-    "Leg dicts: type " + "/".join(FUTURES_ORDER_TYPES)
-    + "; side " + "/".join(SIDES)
+    "type " + "/".join(FUTURES_ORDER_TYPES)
     + "; securityType " + "/".join(SECURITY_TYPE)
     + "; pegPriceType " + "/".join(PEG_PRICE_TYPE_STRATEGY)
     + "; timeInForce " + "/".join(STRATEGY_TIME_IN_FORCE)
-    + "; workingType " + "/".join(WORKING_TYPE)
-    + "; firstDrivenOn/secondDrivenOn " + "/".join(DRIVEN_ON)
-    + "; firstTrigger/secondTrigger " + "/".join(TRIGGER)
-    + ". Mandatory: strategySubId (sequential), securityType, symbol, side, "
-    "type. Rules: aster://ref/orders."
+    + "; drivenOn " + "/".join(DRIVEN_ON)
+    + "; trigger " + "/".join(TRIGGER)
+    + ". Mandatory: strategySubId,securityType,symbol,side,type. "
+    "firstDrivenId/secondDrivenId auto-filled; override ok. "
+    "aster://ref/orders"
 )
 
 _MARKET_FUTURES = ("FUTURES", "SPOT")
@@ -537,10 +536,12 @@ class SimpleAsterMCPServer:
                 Field(description=_STRATEGY_SUB_ORDERS_DESCRIPTION),
             ],
             client_strategy_id: Optional[str] = None,
+            dry_run: bool = False,
         ) -> Any:
             """Place a raw OTO/OCO/OTOCO strategy order from sub_orders."""
             return t.place_strategy_order(
-                account_id, strategy_type, sub_orders, client_strategy_id
+                account_id, strategy_type, sub_orders, client_strategy_id,
+                dry_run=dry_run,
             )
 
         # ------------------------------------------------------------------

@@ -313,7 +313,8 @@ Cross-field rules enforced by `order_rules.py` (a violation raises before any HT
 call, naming the offending parameter and the allowed set):
 
 - `closePosition=true` is valid only on `STOP_MARKET` / `TAKE_PROFIT_MARKET`; it
-  forbids `quantity` and `reduceOnly`.
+  forbids `quantity`. It MAY be combined with `reduceOnly=true` (the exchange
+  echoes `reduceOnly: true` on a closePosition leg).
 - `reduceOnly` is forbidden in Hedge Mode (`positionSide` `LONG` or `SHORT`).
 - `pegPriceType` is valid only on `LIMIT`, `STOP`, `TAKE_PROFIT` and requires
   `price="0"`.
@@ -379,7 +380,9 @@ date. There are two mechanisms:
    - both supplied → `OTOCO` with 3 legs (entry, TP exit, SL exit); the two exits
      cancel each other.
    Exit legs are `TAKE_PROFIT_MARKET` (TP) and `STOP_MARKET` (SL), on the opposite
-   side from the entry, with `workingType`/`priceProtect` forwarded from the call.
+   side from the entry, with `workingType` forwarded from the call; `priceProtect`
+   is **not** forwarded to bracket exit legs because the exchange rejects it on a
+   strategy leg in any form (`-1102`) — omit it.
    By default exit legs use `closePosition=true` (whole-position exit); pass
    `exit_quantity` to instead send `quantity` + `reduceOnly=true` for a partial exit.
    All 7 futures order types are accepted as the entry. `security_type` applies only to
@@ -397,10 +400,19 @@ Limitations of the bracket path:
 - `exit_quantity` combined with `close_position=true` is rejected; `exit_quantity`
   without TP/SL is rejected; supplying TP/SL requires `quantity` and requires
   `close_position=false`.
-- **Unverified wiring:** the OTO/OTOCO trigger-field linkage
-  (`firstDrivenId` / `firstDrivenOn` / `firstTrigger`, and the `second*` cancel pair)
-  is built from the doc and has not been confirmed against a live/testnet exchange.
-  Use `scripts/probe_order_matrix.py` (below) to settle it before relying on it.
+- **Strategy-leg wiring (verified live):** every leg (`subOrderList`) must carry
+  both `firstDrivenId` and `secondDrivenId`, each set to one of the strategy's
+  `strategySubId` values; missing either returns `-1102` (the MCP bracket builder
+  fills these automatically). The On/Trigger half (`firstDrivenOn`, `firstTrigger`,
+  `secondDrivenOn`, `secondTrigger`) is server-defaulted to `FILLED` /
+  `PLACE_ORDER` / `NEW` / `PLACE_ORDER` when omitted. `closePosition` on a strategy
+  leg must be a JSON boolean (`"true"` as a string returns `-1102`), and may be
+  combined with `reduceOnly` on the same leg (`quantity` still cannot be combined
+  with `closePosition=true`). `priceProtect` is rejected on a strategy leg in any
+  form (`-1102`); omit it and the read-back shows `priceProtect: false`.
+  A 3-leg OTOCO and a 2-leg OTO were verified live to place WORKING (entry NEW
+  with a real orderId, exits PENDING with orderId 0); cancelling the entry's
+  orderId cancels the whole strategy (`strategyOpenOrder` then returns `-2013`).
 - `dry_run=true` on the bracket path returns the request plan and sends nothing, but
   note that `cancel_orders` and `replace_strategy_legs` with `dry_run=true` still
   perform the read query needed to resolve leg ids before showing the plan.
@@ -431,16 +443,19 @@ This server therefore keeps a local append-only JSONL journal of the orders it p
 `scripts/probe_order_matrix.py` probes the 7 behaviours the official doc does not
 settle (pegPriceType with price 0, order-level stpMode, OTO trigger wiring,
 closePosition+reduceOnly, cancelling a strategy leg, OCO-only, and the callbackRate
-4-vs-5 boundary).
+4-vs-5 boundary). Item 3 (OTO/OTOCO trigger wiring) has been run and settled:
+wiring lives on every leg, both driven ids are required, `closePosition` must be a
+JSON boolean, and `priceProtect` is rejected on strategy legs.
 
 - It is **dry-run by default**: with no `--place` flag it prints the planned requests
   and makes zero HTTP calls.
 - With `--place` it **refuses to run against a mainnet host** (any `asterdex.com`
   host); point it at a testnet URL such as `https://fapi.asterdex-testnet.com`.
 - It needs your own configured testnet credentials (`--account-id`).
-- The **OTO trigger wiring** it probes (item 3) is still **unverified** until the
-  script is actually run against testnet; the bracket triggers built by `create_order`
-  rely on the doc's field layout in the meantime.
+- The **OTO trigger wiring** it probes (item 3) has been run and settled: wiring
+  lives on every leg, both `firstDrivenId` and `secondDrivenId` are required,
+  `closePosition` must be a JSON boolean, and `priceProtect` is rejected on
+  strategy legs (see the verified rule set above).
 
 ## Migrating from v0.x (HMAC)
 

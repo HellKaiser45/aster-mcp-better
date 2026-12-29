@@ -18,8 +18,10 @@ from .order_rules import (
     FUTURES_ORDER_TYPES,
     SECURITY_TYPE,
     OrderSpecError,
+    normalize_strategy_legs,
     validate_strategy_order,
     validate_strategy_update_leg,
+    wire_strategy_triggers,
 )
 from .preflight import (
     ExchangeInfoCache,
@@ -151,14 +153,18 @@ def _build_bracket_legs(
 ):
     """Assemble the OTO/OTOCO entry + exit legs for create_order.
 
-    The trigger-field linkage below is unchanged from the legacy
-    place_bracket_order implementation. The API doc does not state whether the
-    trigger fields belong on the driving or the driven leg; see
-    scripts/probe_order_matrix.py item 3 and section 5 of
-    artifacts/research/aster-dex-api-v3-order-types.md. That probe has not been
-    run, so this wiring stays isolated here and the open question remains
-    visible rather than being silently changed.
+    Trigger wiring is filled later by ``wire_strategy_triggers`` so every leg
+    carries both driven ids the live API requires.
     """
+    if price_protect:
+        raise ValueError(
+            "price_protect=true cannot be set on a bracket exit leg: the "
+            "placeStrategyOrder endpoint rejects priceProtect on subOrderList "
+            "legs (any value, including false/true/'true', returns -1102). "
+            "To get price protection, place a standalone "
+            "STOP_MARKET/TAKE_PROFIT_MARKET order with price_protect=true "
+            "instead."
+        )
     side_u = side.upper()
     entry_u = entry_type.upper()
     exit_side = "SELL" if side_u == "BUY" else "BUY"
@@ -171,9 +177,6 @@ def _build_bracket_legs(
         "side": side_u,
         "type": entry_u,
         "quantity": str(quantity),
-        "firstDrivenId": "1",
-        "firstDrivenOn": "FILLED",
-        "firstTrigger": "PLACE_ORDER",
     }
     if position_side:
         entry_leg["positionSide"] = position_side.upper()
@@ -190,7 +193,7 @@ def _build_bracket_legs(
     if peg_price_type:
         entry_leg["pegPriceType"] = peg_price_type
     if reduce_only:
-        entry_leg["reduceOnly"] = "true"
+        entry_leg["reduceOnly"] = True
     if new_client_order_id:
         entry_leg["clientOrderId"] = new_client_order_id
 
@@ -206,13 +209,12 @@ def _build_bracket_legs(
             "type": leg_type,
             "stopPrice": str(trigger_price),
             "workingType": wt,
-            "priceProtect": "true" if price_protect else "false",
         }
         if exit_quantity is None:
-            leg["closePosition"] = "true"
+            leg["closePosition"] = True
         else:
             leg["quantity"] = str(exit_quantity)
-            leg["reduceOnly"] = "true"
+            leg["reduceOnly"] = True
         if position_side:
             leg["positionSide"] = position_side.upper()
         return leg
@@ -225,13 +227,6 @@ def _build_bracket_legs(
         next_id += 1
 
     both = take_profit_price is not None and stop_loss_price is not None
-    if both:
-        legs[1]["secondDrivenId"] = legs[2]["strategySubId"]
-        legs[1]["secondDrivenOn"] = "FILLED"
-        legs[1]["secondTrigger"] = "CANCEL_ORDER"
-        legs[2]["secondDrivenId"] = legs[1]["strategySubId"]
-        legs[2]["secondDrivenOn"] = "FILLED"
-        legs[2]["secondTrigger"] = "CANCEL_ORDER"
     strategy_type = "OTOCO" if both else "OTO"
     return strategy_type, legs
 
@@ -447,7 +442,6 @@ _STRATEGY_LEG_FIELDS = frozenset(
         "workingType",
         "reduceOnly",
         "closePosition",
-        "priceProtect",
         "clientOrderId",
         "activationPrice",
         "callbackRate",
@@ -1014,6 +1008,11 @@ class AsterMCPTools:
             exit_quantity=exit_quantity,
             security_type=security_u,
         )
+        try:
+            legs = normalize_strategy_legs(strategy_type, legs)
+        except OrderSpecError as exc:
+            raise ValueError(str(exc)) from exc
+        legs = wire_strategy_triggers(strategy_type, legs)
         try:
             validate_strategy_order(strategy_type, legs)
         except OrderSpecError as exc:
@@ -1913,14 +1912,16 @@ class AsterMCPTools:
         sub_orders: List[Dict[str, Any]],
         client_strategy_id: Optional[str] = None,
     ) -> Any:
+        st = strategy_type.upper()
         try:
-            validate_strategy_order(strategy_type, sub_orders)
+            legs = normalize_strategy_legs(st, sub_orders)
+            legs = wire_strategy_triggers(st, legs)
+            validate_strategy_order(st, legs)
         except OrderSpecError as exc:
             raise ValueError(str(exc)) from exc
-        st = strategy_type.upper()
         response = self._get_client(account_id).place_strategy_order(
             strategy_type=st,
-            sub_orders=sub_orders,
+            sub_orders=legs,
             client_strategy_id=client_strategy_id,
         )
         _check_strategy_failure(response, "place")
@@ -1932,9 +1933,35 @@ class AsterMCPTools:
         strategy_type: str,
         sub_orders: List[Dict[str, Any]],
         client_strategy_id: Optional[str] = None,
+        dry_run: bool = False,
     ) -> Any:
         """Place a raw strategy order (OTO/OCO/OTOCO) from caller-supplied legs."""
         st = strategy_type.upper()
+        if dry_run:
+            try:
+                legs = normalize_strategy_legs(st, sub_orders)
+            except OrderSpecError as exc:
+                raise ValueError(str(exc)) from exc
+            legs = wire_strategy_triggers(st, legs)
+            try:
+                validate_strategy_order(st, legs)
+            except OrderSpecError as exc:
+                raise ValueError(str(exc)) from exc
+            payload: Dict[str, Any] = {
+                "strategyType": st,
+                "subOrderList": json.dumps(legs, separators=(",", ":")),
+            }
+            if client_strategy_id:
+                payload["clientStrategyId"] = client_strategy_id
+            return {
+                "dry_run": True,
+                "method": "POST",
+                "path": "/fapi/v3/placeStrategyOrder",
+                "payload": payload,
+                "strategy_type": st,
+                "sub_orders": legs,
+                "weight": 50,
+            }
         response = self._place_strategy_order_unlogged(
             account_id=account_id,
             strategy_type=st,
@@ -1991,7 +2018,7 @@ class AsterMCPTools:
 
         Keeps only fields the API accepts on updateStrategyOrder and reuses
         whatever the leg already had (closePosition/quantity/reduceOnly/
-        workingType/priceProtect/...), so the caller never re-sends the leg.
+        workingType/...), so the caller never re-sends the leg.
         """
         rebuilt: Dict[str, Any] = {}
         for key in _STRATEGY_LEG_FIELDS:
@@ -2009,10 +2036,6 @@ class AsterMCPTools:
                     "secondTrigger",
                 ):
                     continue
-                if key in ("closePosition", "reduceOnly", "priceProtect") and isinstance(
-                    value, bool
-                ):
-                    value = "true" if value else "false"
                 rebuilt[key] = value
         if not rebuilt.get("strategySubId"):
             rebuilt["strategySubId"] = leg.get("strategySubId")

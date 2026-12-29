@@ -155,9 +155,9 @@ def _legs():
                 "type": "TAKE_PROFIT_MARKET",
                 "status": "NEW",
                 "stopPrice": "52000",
-                "closePosition": "true",
+                "closePosition": True,
                 "workingType": "MARK_PRICE",
-                "priceProtect": "true",
+                "priceProtect": True,
                 "symbol": "BTCUSDT",
                 "side": "SELL",
                 "securityType": "USDT_FUTURES",
@@ -168,9 +168,9 @@ def _legs():
                 "type": "STOP_MARKET",
                 "status": "NEW",
                 "stopPrice": "48000",
-                "closePosition": "true",
+                "closePosition": True,
                 "workingType": "MARK_PRICE",
-                "priceProtect": "true",
+                "priceProtect": True,
                 "symbol": "BTCUSDT",
                 "side": "SELL",
                 "securityType": "USDT_FUTURES",
@@ -361,10 +361,10 @@ def test_replace_strategy_legs_rebuilds_and_sends_new_price():
     assert leg["strategySubId"] == 2
     assert leg["type"] == "TAKE_PROFIT_MARKET"
     assert leg["stopPrice"] == "51500"
-    # existing fields preserved
-    assert leg["closePosition"] == "true"
+    # existing fields preserved as real booleans
+    assert leg["closePosition"] is True
     assert leg["workingType"] == "MARK_PRICE"
-    assert leg["priceProtect"] == "true"
+    assert "priceProtect" not in leg
     assert leg["side"] == "SELL"
     assert leg["securityType"] == "USDT_FUTURES"
     # non-leg fields from the live response are stripped
@@ -373,6 +373,24 @@ def test_replace_strategy_legs_rebuilds_and_sends_new_price():
     assert res["new_price"] == 51500
     assert res["old_price"] == 52000.0
     assert res["role"] == "take_profit"
+
+
+def test_rebuilt_update_leg_from_live_leg_with_price_protect_false_drops_it():
+    _seed_bracket()
+    response = _legs()
+    # Live read-back carries priceProtect: false on every leg.
+    for leg in response["subOrders"]:
+        leg["priceProtect"] = False
+    fake = _FakeClient(strategy_response=response)
+    tools = _tools(fake)
+    tools.replace_strategy_legs(
+        "main", "BTCUSDT", new_price=51500, strategy_id=42, role="take_profit"
+    )
+    updates = [c for c in fake.calls if c[0] == "update_strategy_order"]
+    assert len(updates) == 1
+    rebuilt = updates[0][3][0]
+    assert rebuilt["stopPrice"] == "51500"
+    assert "priceProtect" not in rebuilt
 
 
 def test_replace_strategy_legs_by_sub_id():

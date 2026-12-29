@@ -15,6 +15,7 @@ from aster_mcp.order_rules import (
     WORKING_TYPE,
 )
 from aster_mcp.simple_server import SimpleAsterMCPServer
+from aster_mcp.surface import build_order_reference
 
 BANNED_VALUES = ("FOK", "GTD", "ICEBERG")
 
@@ -95,6 +96,15 @@ def test_banned_values_are_not_documented():
     section = _order_options_section()
     for banned in BANNED_VALUES:
         assert banned not in section, banned
+
+
+def test_order_reference_allows_close_position_with_reduce_only():
+    reference = build_order_reference()
+    assert "forbids quantity and reduceOnly" not in reference
+    assert "may be combined with reduceOnly" in reference
+    assert "firstDrivenId" in reference
+    assert "secondDrivenId" in reference
+    assert "priceProtect is rejected on strategy legs" in reference
 
 
 def test_readme_tool_count_matches_registered_tools():

@@ -22,11 +22,13 @@ from aster_mcp.order_rules import (
     is_valid_spot_order,
     is_valid_strategy_order,
     is_valid_strategy_sub_order,
+    normalize_strategy_legs,
     validate_futures_order,
     validate_spot_order,
     validate_strategy_order,
     validate_strategy_sub_order,
     validate_strategy_update_leg,
+    wire_strategy_triggers,
 )
 
 
@@ -304,12 +306,14 @@ def test_close_position_forbids_quantity():
     _expect_error("STOP_MARKET", params, "quantity")
 
 
-def test_close_position_forbids_reduce_only():
+def test_close_position_allows_reduce_only():
+    # Regression: the live API accepts (and sets) reduceOnly alongside
+    # closePosition=true on strategy exit legs.
     params = _base()
     params.update(
-        {"stopPrice": "90", "closePosition": "true", "reduceOnly": "true"}
+        {"stopPrice": "90", "closePosition": True, "reduceOnly": True}
     )
-    _expect_error("STOP_MARKET", params, "reduceOnly")
+    validate_futures_order("STOP_MARKET", params)
 
 
 # ---------------------------------------------------------------------------
@@ -526,8 +530,11 @@ def test_strategy_constants():
 
 def test_strategy_oto_valid():
     legs = [
-        _leg(1, "LIMIT"),
-        _leg(2, "STOP_MARKET", closePosition="true"),
+        _leg(1, "LIMIT", firstDrivenId="1", secondDrivenId="2"),
+        _leg(
+            2, "STOP_MARKET", closePosition="true",
+            firstDrivenId="1", secondDrivenId="2",
+        ),
     ]
     validate_strategy_order("OTO", legs)
     assert is_valid_strategy_order("OTO", legs)
@@ -535,17 +542,29 @@ def test_strategy_oto_valid():
 
 def test_strategy_oco_valid():
     legs = [
-        _leg(1, "STOP_MARKET", closePosition="true"),
-        _leg(2, "TAKE_PROFIT_MARKET", closePosition="true"),
+        _leg(
+            1, "STOP_MARKET", closePosition="true",
+            firstDrivenId="1", secondDrivenId="2",
+        ),
+        _leg(
+            2, "TAKE_PROFIT_MARKET", closePosition="true",
+            firstDrivenId="1", secondDrivenId="2",
+        ),
     ]
     validate_strategy_order("OCO", legs)
 
 
 def test_strategy_otoco_valid():
     legs = [
-        _leg(1, "MARKET"),
-        _leg(2, "TAKE_PROFIT_MARKET", closePosition="true"),
-        _leg(3, "STOP_MARKET", closePosition="true"),
+        _leg(1, "MARKET", firstDrivenId="1", secondDrivenId="2"),
+        _leg(
+            2, "TAKE_PROFIT_MARKET", closePosition="true",
+            firstDrivenId="1", secondDrivenId="2",
+        ),
+        _leg(
+            3, "STOP_MARKET", closePosition="true",
+            firstDrivenId="1", secondDrivenId="2",
+        ),
     ]
     validate_strategy_order("OTOCO", legs)
 
@@ -733,6 +752,94 @@ def test_update_leg_still_requires_base_mandatory(field):
     with pytest.raises(OrderSpecError) as excinfo:
         validate_strategy_update_leg(leg, "OTO")
     assert field in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# 15. Strategy trigger wiring / normalization / driven-id validation
+# ---------------------------------------------------------------------------
+
+
+def test_wire_strategy_triggers_fills_all_legs_and_is_idempotent():
+    legs = [
+        _leg(1, "LIMIT"),
+        _leg(2, "STOP_MARKET", closePosition="true"),
+    ]
+    wired = wire_strategy_triggers("OTO", legs)
+    for leg in wired:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
+        assert leg["firstDrivenOn"] == "FILLED"
+        assert leg["firstTrigger"] == "PLACE_ORDER"
+        assert leg["secondDrivenOn"] == "NEW"
+        assert leg["secondTrigger"] == "PLACE_ORDER"
+    # pure: input untouched
+    assert "firstDrivenId" not in legs[0]
+    again = wire_strategy_triggers("OTO", wired)
+    assert again == wired
+
+
+def test_wire_strategy_triggers_does_not_overwrite_caller_values():
+    legs = [
+        _leg(
+            1, "LIMIT", firstDrivenId="2", secondDrivenId="1",
+            firstDrivenOn="NEW", firstTrigger="CANCEL_ORDER",
+        ),
+        _leg(2, "STOP_MARKET", closePosition="true"),
+    ]
+    wired = wire_strategy_triggers("OTO", legs)
+    assert wired[0]["firstDrivenId"] == "2"
+    assert wired[0]["secondDrivenId"] == "1"
+    assert wired[0]["firstDrivenOn"] == "NEW"
+    assert wired[0]["firstTrigger"] == "CANCEL_ORDER"
+
+
+def test_normalize_strategy_legs_coerces_bools_and_rejects_junk():
+    legs = [
+        _leg(
+            2, "STOP_MARKET",
+            closePosition="true", reduceOnly="1",
+        ),
+    ]
+    norm = normalize_strategy_legs("OTO", legs)
+    assert norm[0]["closePosition"] is True
+    assert norm[0]["reduceOnly"] is True
+    assert legs[0]["closePosition"] == "true"  # input untouched
+    bad = [_leg(2, "STOP_MARKET", closePosition="maybe")]
+    with pytest.raises(OrderSpecError) as excinfo:
+        normalize_strategy_legs("OTO", bad)
+    assert "closePosition" in str(excinfo.value)
+
+
+def test_strategy_sub_order_rejects_price_protect():
+    # Live API: placeStrategyOrder rejects priceProtect on any subOrderList
+    # leg with -1102, so the field is not allowed on strategy legs.
+    leg = _leg(2, "STOP_MARKET", closePosition="true", priceProtect=False)
+    with pytest.raises(OrderSpecError) as excinfo:
+        validate_strategy_sub_order(leg, "OTO")
+    assert "priceProtect" in str(excinfo.value)
+    assert "not allowed" in str(excinfo.value)
+
+
+def test_strategy_update_leg_rejects_price_protect():
+    leg = _leg(2, "STOP_MARKET", closePosition="true", priceProtect=False)
+    with pytest.raises(OrderSpecError) as excinfo:
+        validate_strategy_update_leg(leg, "OTO")
+    assert "priceProtect" in str(excinfo.value)
+
+
+def test_validate_strategy_order_rejects_nonexistent_driven_id():
+    legs = [
+        _leg(1, "LIMIT", firstDrivenId="1", secondDrivenId="9"),
+        _leg(
+            2, "STOP_MARKET", closePosition="true",
+            firstDrivenId="1", secondDrivenId="2",
+        ),
+    ]
+    with pytest.raises(OrderSpecError) as excinfo:
+        validate_strategy_order("OTO", legs)
+    msg = str(excinfo.value)
+    assert "secondDrivenId" in msg
+    assert "sub ids" in msg
 
 
 def test_update_leg_rejects_unknown_field_and_cross_rule_violation():

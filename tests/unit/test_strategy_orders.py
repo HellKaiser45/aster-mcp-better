@@ -110,7 +110,6 @@ def test_bracket_both_tp_and_sl_builds_otoco_three_legs():
         take_profit_price=52000,
         stop_loss_price=48000,
         working_type="MARK_PRICE",
-        price_protect=True,
         client_strategy_id="my_bracket",
     )
 
@@ -134,37 +133,33 @@ def test_bracket_both_tp_and_sl_builds_otoco_three_legs():
     assert entry["quantity"] == "0.01"
     assert entry["price"] == "50000"
     assert entry["timeInForce"] == "GTC"
-    assert entry["firstDrivenId"] == "1"
-    assert entry["firstDrivenOn"] == "FILLED"
-    assert entry["firstTrigger"] == "PLACE_ORDER"
 
     tp = legs[1]
     assert tp["type"] == "TAKE_PROFIT_MARKET"
     assert tp["side"] == "SELL"
     assert tp["stopPrice"] == "52000"
-    assert tp["closePosition"] == "true"
+    assert tp["closePosition"] is True
     assert "quantity" not in tp
     assert tp["workingType"] == "MARK_PRICE"
-    assert tp["priceProtect"] == "true"
+    assert "priceProtect" not in tp
 
     sl = legs[2]
     assert sl["type"] == "STOP_MARKET"
     assert sl["side"] == "SELL"
     assert sl["stopPrice"] == "48000"
-    assert sl["closePosition"] == "true"
+    assert sl["closePosition"] is True
     assert "quantity" not in sl
     assert sl["workingType"] == "MARK_PRICE"
-    assert sl["priceProtect"] == "true"
+    assert "priceProtect" not in sl
 
-    # OTOCO exit legs carry mutual second-trigger cancel wiring.
-    assert tp["secondDrivenId"] == "3"
-    assert tp["secondDrivenOn"] == "FILLED"
-    assert tp["secondTrigger"] == "CANCEL_ORDER"
-    assert sl["secondDrivenId"] == "2"
-    assert sl["secondDrivenOn"] == "FILLED"
-    assert sl["secondTrigger"] == "CANCEL_ORDER"
-    for leg in legs[1:]:
-        assert "firstDrivenId" not in leg
+    # Every leg carries both driven ids and the server-default On/Trigger half.
+    for leg in legs:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
+        assert leg["firstDrivenOn"] == "FILLED"
+        assert leg["firstTrigger"] == "PLACE_ORDER"
+        assert leg["secondDrivenOn"] == "NEW"
+        assert leg["secondTrigger"] == "PLACE_ORDER"
 
 
 def test_bracket_sell_entry_exits_are_buy():
@@ -210,11 +205,9 @@ def test_bracket_only_sl_builds_oto_two_legs():
     assert legs[1]["stopPrice"] == "40000"
     assert legs[1]["side"] == "SELL"
     assert "quantity" not in legs[1]
-    # OTO has a single exit leg, so no second-trigger cancel wiring.
-    for leg in legs[1:]:
-        assert "secondDrivenId" not in leg
-        assert "secondDrivenOn" not in leg
-        assert "secondTrigger" not in leg
+    for leg in legs:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
 
 
 def test_exit_quantity_requires_tp_or_sl():
@@ -470,6 +463,139 @@ def test_place_strategy_order_rejects_non_sequential_sub_ids():
     ]
     with pytest.raises(ValueError):
         tools.place_strategy_order("main", "OTO", legs)
+
+
+# --- regression: dry-run sub_orders wiring and JSON encoding ---------------
+
+
+def test_dry_run_two_exit_bracket_emits_bools_and_both_driven_ids():
+    import json
+
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    plan = tools.create_order(
+        account_id="main",
+        symbol="BTCUSDT",
+        side="BUY",
+        order_type="LIMIT",
+        quantity=0.01,
+        price=50000,
+        take_profit_price=52000,
+        stop_loss_price=48000,
+        dry_run=True,
+    )
+    sub_orders = plan["sub_orders"]
+    assert fake.calls == []
+    for leg in sub_orders:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
+    for exit_leg in sub_orders[1:]:
+        assert exit_leg["closePosition"] is True
+        assert "priceProtect" not in exit_leg
+    dumps = json.dumps(sub_orders, separators=(",", ":"))
+    assert '"closePosition":true' in dumps
+    assert '"closePosition":"true"' not in dumps
+    assert '\\"closePosition\\"' not in plan["payload"]["subOrderList"]
+
+
+def test_dry_run_single_exit_bracket_emits_bools_and_both_driven_ids():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    plan = tools.create_order(
+        account_id="main",
+        symbol="BTCUSDT",
+        side="BUY",
+        order_type="MARKET",
+        quantity=0.5,
+        take_profit_price=52000,
+        price_protect=False,
+        dry_run=True,
+    )
+    sub_orders = plan["sub_orders"]
+    assert plan["strategy_type"] == "OTO"
+    assert len(sub_orders) == 2
+    for leg in sub_orders:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
+    tp = sub_orders[1]
+    assert tp["closePosition"] is True
+    assert "priceProtect" not in tp
+    assert '"closePosition":true' in plan["payload"]["subOrderList"]
+    assert '"closePosition":"true"' not in plan["payload"]["subOrderList"]
+
+
+def test_place_strategy_order_tool_dry_run_returns_wired_plan():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    plan = tools.place_strategy_order(
+        account_id="main",
+        strategy_type="OTO",
+        sub_orders=[
+            {
+                "strategySubId": "1",
+                "securityType": "USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "side": "BUY",
+                "type": "MARKET",
+                "quantity": "1",
+            },
+            {
+                "strategySubId": "2",
+                "securityType": "USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "side": "SELL",
+                "type": "STOP_MARKET",
+                "stopPrice": "90",
+                "closePosition": "true",
+            },
+        ],
+        dry_run=True,
+    )
+    assert plan["dry_run"] is True
+    assert fake.calls == []
+    for leg in plan["sub_orders"]:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
+    assert plan["sub_orders"][1]["closePosition"] is True
+    assert '"closePosition":true' in plan["payload"]["subOrderList"]
+
+
+def test_built_bracket_exit_legs_have_no_price_protect_key():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    tools.create_order(
+        account_id="main",
+        symbol="BTCUSDT",
+        side="BUY",
+        order_type="LIMIT",
+        quantity=0.01,
+        price=50000,
+        take_profit_price=52000,
+        stop_loss_price=48000,
+    )
+    legs = fake.calls[0]["sub_orders"]
+    for leg in legs:
+        assert "priceProtect" not in leg
+
+
+def test_bracket_price_protect_true_raises_value_error():
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    with pytest.raises(ValueError) as exc:
+        tools.create_order(
+            account_id="main",
+            symbol="BTCUSDT",
+            side="BUY",
+            order_type="MARKET",
+            quantity=1,
+            take_profit_price=110,
+            price_protect=True,
+        )
+    msg = str(exc.value)
+    assert "priceProtect" in msg
+    assert "-1102" in msg
+    assert "STOP_MARKET" in msg or "TAKE_PROFIT_MARKET" in msg
+    assert fake.calls == []
 
 
 def test_place_strategy_order_rejects_unknown_strategy_type():

@@ -21,9 +21,11 @@ from . import __version__
 from .order_rules import (
     OrderSpecError,
     build_futures_order_params,
+    normalize_strategy_legs,
     validate_strategy_order,
     validate_strategy_sub_order,
     validate_strategy_update_leg,
+    wire_strategy_triggers,
 )
 from .signing import EIP712Signer
 
@@ -701,14 +703,16 @@ class AsterClientV3:
         sub_orders: List[Dict[str, Any]],
         client_strategy_id: Optional[str] = None,
     ) -> Any:
+        st = strategy_type.upper()
         try:
-            validate_strategy_order(strategy_type, sub_orders)
+            legs = normalize_strategy_legs(st, sub_orders)
+            legs = wire_strategy_triggers(st, legs)
+            validate_strategy_order(st, legs)
         except OrderSpecError as exc:
             raise ValueError(str(exc)) from exc
-        st = strategy_type.upper()
         params: Dict[str, Any] = {
             "strategyType": st,
-            "subOrderList": json.dumps(sub_orders, separators=(",", ":")),
+            "subOrderList": json.dumps(legs, separators=(",", ":")),
         }
         if client_strategy_id:
             params["clientStrategyId"] = client_strategy_id
@@ -721,6 +725,7 @@ class AsterClientV3:
         sub_orders: List[Dict[str, Any]],
     ) -> Any:
         try:
+            sub_orders = normalize_strategy_legs(strategy_type, sub_orders)
             for leg in sub_orders:
                 validate_strategy_update_leg(leg, strategy_type)
         except OrderSpecError as exc:

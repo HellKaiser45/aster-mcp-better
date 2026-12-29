@@ -320,11 +320,23 @@ Enums and bounds (defined in `aster_mcp/order_rules.py`, the source of truth):
   `exchangeInfo` cannot be fetched (and the order proceeds), and can be disabled
   with `preflight=false`.
 
-Unknown/unverified points from the code:
+Settled/verified points from live testing:
 
-- The bracket trigger wiring (`firstDrivenId`/`firstDrivenOn`/`firstTrigger`,
-  `second*`) is built from the doc and has **not** been confirmed against a live
-  exchange; `scripts/probe_order_matrix.py` is the testnet probe for it (item 3).
+- Strategy-leg wiring: every leg (`subOrderList`) must carry both `firstDrivenId`
+  and `secondDrivenId`, each equal to one of the strategy's `strategySubId` values;
+  missing either returns `-1102` (the MCP bracket builder fills these automatically).
+  The On/Trigger half (`firstDrivenOn`, `firstTrigger`, `secondDrivenOn`,
+  `secondTrigger`) is server-defaulted to `FILLED` / `PLACE_ORDER` / `NEW` /
+  `PLACE_ORDER` when omitted. `closePosition` on a strategy leg must be a JSON
+  boolean (`"true"` as a string returns `-1102`) and may be combined with
+  `reduceOnly` on the same leg (`quantity` still cannot be combined with
+  `closePosition=true`). `priceProtect` is rejected on a strategy leg in any form
+  (`-1102`); omit it and the read-back shows `priceProtect: false`.
+  A 3-leg OTOCO and a 2-leg OTO were verified live to place WORKING (entry NEW
+  with a real orderId, exits PENDING with orderId 0); cancelling the entry's
+  orderId cancels the whole strategy (`strategyOpenOrder` then returns `-2013`).
+- `scripts/probe_order_matrix.py` item 3 (the OTO/OTOCO trigger wiring) has been
+  run and settled as above.
 - Wrong-side TP/SL prices, `exit_quantity` with `close_position=true`, and
   `exit_quantity` without TP/SL are all rejected client-side; nothing is clamped.
 - `dry_run` on the bracket-cancel and leg-replace paths still performs the read query
@@ -347,7 +359,9 @@ Testnet probe `scripts/probe_order_matrix.py`:
 - Probes the 7 behaviours the official doc does not settle.
 - Dry-run by default (no `--place` flag → prints planned requests, zero HTTP).
 - Refuses `--place` against any mainnet `asterdex.com` host; use a testnet base URL.
-- The OTO trigger wiring it probes is still unverified until the script is run.
+- Its item 3 (OTO/OTOCO trigger wiring) has been run and settled: wiring lives on
+  every leg, both driven ids are required, `closePosition` must be a JSON boolean,
+  and `priceProtect` is rejected on strategy legs.
 
 Agent playbook:
 

@@ -102,7 +102,10 @@ def test_item3_builder_oto_trigger_wiring(ctx):
     assert legs[0]["firstTrigger"] == "PLACE_ORDER"
     assert legs[1]["type"] == "STOP_MARKET"
     assert legs[1]["stopPrice"] == "1000"
-    assert legs[1]["closePosition"] == "true"
+    assert legs[1]["closePosition"] is True
+    for leg in legs:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
 
 
 def test_item3_followup_queries_strategy_open_order(ctx):
@@ -143,7 +146,10 @@ def test_item5_and_item6_build_oco_two_legs(ctx):
             "TAKE_PROFIT_MARKET",
         }
         assert all(leg["strategySubId"] in ("1", "2") for leg in legs)
-        assert all(leg["closePosition"] == "true" for leg in legs)
+        assert all(leg["closePosition"] is True for leg in legs)
+        for leg in legs:
+            assert "firstDrivenId" in leg
+            assert "secondDrivenId" in leg
 
 
 def test_item5_followup_queries_then_cancels_leg(ctx):

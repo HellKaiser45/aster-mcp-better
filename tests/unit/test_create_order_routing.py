@@ -130,7 +130,6 @@ def test_tp_only_builds_oto_two_legs_long():
         price=100,
         take_profit_price=110,
         working_type="MARK_PRICE",
-        price_protect=True,
     )
     strategy_type, legs, _ = _strategy_call(client)
     assert strategy_type == "OTO"
@@ -150,12 +149,14 @@ def test_tp_only_builds_oto_two_legs_long():
     assert tp["type"] == "TAKE_PROFIT_MARKET"
     assert tp["side"] == "SELL"
     assert tp["stopPrice"] == "110"
-    assert tp["closePosition"] == "true"
+    assert tp["closePosition"] is True
     assert "quantity" not in tp
     assert "reduceOnly" not in tp
     assert tp["workingType"] == "MARK_PRICE"
-    assert tp["priceProtect"] == "true"
-    assert "secondDrivenId" not in tp
+    assert "priceProtect" not in tp
+    for leg in legs:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
 
 
 def test_sl_only_builds_oto_two_legs_short():
@@ -177,7 +178,7 @@ def test_sl_only_builds_oto_two_legs_short():
     assert sl["type"] == "STOP_MARKET"
     assert sl["side"] == "BUY"
     assert sl["stopPrice"] == "110"
-    assert sl["closePosition"] == "true"
+    assert sl["closePosition"] is True
 
 
 # --- both -> OTOCO 3 legs ---------------------------------------------------
@@ -206,12 +207,13 @@ def test_both_tp_and_sl_builds_otoco_three_legs_long():
     assert sl["type"] == "STOP_MARKET"
     assert sl["side"] == "SELL"
     assert sl["stopPrice"] == "90"
-    assert tp["secondDrivenId"] == "3"
-    assert tp["secondDrivenOn"] == "FILLED"
-    assert tp["secondTrigger"] == "CANCEL_ORDER"
-    assert sl["secondDrivenId"] == "2"
-    assert sl["secondDrivenOn"] == "FILLED"
-    assert sl["secondTrigger"] == "CANCEL_ORDER"
+    for leg in legs:
+        assert leg["firstDrivenId"] == "1"
+        assert leg["secondDrivenId"] == "2"
+        assert leg["firstDrivenOn"] == "FILLED"
+        assert leg["firstTrigger"] == "PLACE_ORDER"
+        assert leg["secondDrivenOn"] == "NEW"
+        assert leg["secondTrigger"] == "PLACE_ORDER"
 
 
 def test_both_tp_and_sl_builds_otoco_three_legs_short():
@@ -252,14 +254,14 @@ def test_exit_quantity_uses_quantity_and_reduce_only_no_close_position():
     assert strategy_type == "OTO"
     tp = legs[1]
     assert tp["quantity"] == "0.4"
-    assert tp["reduceOnly"] == "true"
+    assert tp["reduceOnly"] is True
     assert "closePosition" not in tp
 
 
 # --- working_type / price_protect / position_side ---------------------------
 
 
-def test_exit_legs_forward_working_type_price_protect_position_side():
+def test_exit_legs_forward_working_type_position_side():
     tools, client = _tools_with_session()
     tools.create_order(
         account_id="main",
@@ -270,7 +272,6 @@ def test_exit_legs_forward_working_type_price_protect_position_side():
         take_profit_price=110,
         stop_loss_price=90,
         working_type="CONTRACT_PRICE",
-        price_protect=True,
         position_side="LONG",
     )
     _, legs, _ = _strategy_call(client)
@@ -278,7 +279,7 @@ def test_exit_legs_forward_working_type_price_protect_position_side():
         assert leg["positionSide"] == "LONG"
     for exit_leg in legs[1:]:
         assert exit_leg["workingType"] == "CONTRACT_PRICE"
-        assert exit_leg["priceProtect"] == "true"
+        assert "priceProtect" not in exit_leg
 
 
 # --- all 7 entry types accepted ---------------------------------------------

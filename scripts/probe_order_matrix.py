@@ -169,6 +169,7 @@ def build_item3(ctx: Dict[str, Any]) -> List[Req]:
         "firstDrivenId": "1",
         "firstDrivenOn": "FILLED",
         "firstTrigger": "PLACE_ORDER",
+        "secondDrivenId": "2",
     }
     exit_leg: Dict[str, Any] = {
         "strategySubId": "2",
@@ -177,9 +178,11 @@ def build_item3(ctx: Dict[str, Any]) -> List[Req]:
         "side": "SELL",
         "type": "STOP_MARKET",
         "stopPrice": str(ctx["stop_price"]),
-        "closePosition": "true",
+        "closePosition": True,
         "workingType": "MARK_PRICE",
-        "priceProtect": "true",
+        "priceProtect": True,
+        "firstDrivenId": "1",
+        "secondDrivenId": "2",
     }
     if ps:
         entry["positionSide"] = ps
@@ -297,8 +300,9 @@ def _build_oco(ctx: Dict[str, Any], prefix: str) -> Req:
             "side": "SELL",
             "type": "STOP_MARKET",
             "stopPrice": str(ctx["stop_price"]),
-            "closePosition": "true",
+            "closePosition": True,
             "firstDrivenId": "2",
+            "secondDrivenId": "1",
             "firstDrivenOn": "FILLED",
             "firstTrigger": "CANCEL_ORDER",
         },
@@ -309,8 +313,9 @@ def _build_oco(ctx: Dict[str, Any], prefix: str) -> Req:
             "side": "SELL",
             "type": "TAKE_PROFIT_MARKET",
             "stopPrice": str(ctx["tp_price"]),
-            "closePosition": "true",
+            "closePosition": True,
             "firstDrivenId": "1",
+            "secondDrivenId": "2",
             "firstDrivenOn": "FILLED",
             "firstTrigger": "CANCEL_ORDER",
         },

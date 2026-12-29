@@ -345,12 +345,15 @@ def build_order_reference() -> str:
 
     lines.append("## Cross-field rules (enforced by validate_* in order_rules.py)")
     lines.append("")
-    lines.append("- closePosition=true only on STOP_MARKET/TAKE_PROFIT_MARKET; forbids quantity and reduceOnly.")
+    lines.append("- closePosition=true only on STOP_MARKET/TAKE_PROFIT_MARKET; forbids quantity but may be combined with reduceOnly.")
     lines.append("- reduceOnly forbidden in hedge mode (positionSide LONG or SHORT).")
     lines.append("- pegPriceType only on LIMIT/STOP/TAKE_PROFIT and requires price=0.")
     lines.append("- timeInForce on STOP_MARKET/TAKE_PROFIT_MARKET/TRAILING_STOP_MARKET must be GTC.")
     lines.append("- STOP_MARKET/TAKE_PROFIT_MARKET require quantity unless closePosition=true.")
     lines.append("- Spot MARKET requires quantity or quoteOrderQty.")
+    lines.append("- every strategy leg requires both firstDrivenId and secondDrivenId, each equal to one of the strategy's strategySubId values (the MCP bracket builder fills these in automatically).")
+    lines.append("- strategy-leg flags (closePosition, reduceOnly) must be JSON booleans, not strings.")
+    lines.append("- priceProtect is rejected on strategy legs in any form; omit it.")
     lines.append("")
     return "\n".join(lines)
 
