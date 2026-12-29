@@ -8,7 +8,7 @@ An [Model Context Protocol](https://modelcontextprotocol.io/) server for **Aster
 
 - **Config & security**: Multi-account, local Fernet-encrypted credential storage (`~/.config/aster-mcp/`)
 - **Auth**: **EIP-712 key signing only** (user / signer / private key). One V3 account serves **both futures and spot**
-- **MCP tools**: **75 tools**, covering futures market data, futures account/trading, strategy (bracket) orders, spot, transfers, and system info
+- **MCP tools**: **16 tools** consolidated with discriminators, covering futures market data, futures account/trading, strategy (bracket) orders, spot, transfers, and system info
 - **CLI**: `config` / `list` / `start` / `stop` / `status` / `test` / `backup`
 
 ## Installation
@@ -80,9 +80,116 @@ permission is missing (e.g. a spot-only or futures-only account).
    - `python -m aster_mcp.simple_server` (use a Python environment where `aster_mcp` is installed).
 3. Use natural language in chat (e.g. “get Aster BTC price”, “place an Aster order”).
 
-## Tool list (75 tools)
+## Tool list (16 tools)
 
-The authoritative list is returned by the MCP `tools/list` call or `get_server_info`.
+The authoritative list is returned by the MCP `tools/list` call, the
+`aster://ref/tools` resource, or `server_info`. The 16 tools below replace the
+earlier per-endpoint tools; the categories further down use the
+pre-consolidation names and are kept as a parameter reference.
+
+| Tool | Discriminator | Purpose |
+|---|---|---|
+| `order_place` | `orders=[...]` for batch | Place futures order or TP/SL bracket |
+| `order_modify` | `orders=[...]` for batch | Amend open LIMIT futures order(s) |
+| `order_cancel` | `scope` (ID\|CLIENT_ID\|LIST\|SYMBOL_ALL\|ALL\|STRATEGY), `market` | Cancel futures/spot orders |
+| `order_get` | `market` FUTURES\|SPOT, `open` | Query one order |
+| `order_list` | `filter` OPEN\|ALL\|KNOWN\|MY_TRADES, `market` | List orders or trades |
+| `order_status` | — | Composite open orders + journal + brackets |
+| `strategy_place` | — | Raw OTO/OCO/OTOCO strategy order |
+| `strategy_modify` | `mode` UPDATE\|REPLACE | Update sub-orders or replace a leg |
+| `strategy_get` | `filter` OPEN\|HISTORY | Query strategy orders |
+| `chase_order` | `mode` PLACE\|UPDATE | Place or update a chase order |
+| `countdown_cancel_all` | — | Auto-cancel timer for a symbol |
+| `spot_place` | — | Place a spot order |
+| `market_data` | `kind`, `market` FUTURES\|SPOT | Public market data |
+| `account_get` | `view`, `market` FUTURES\|SPOT | Read account state |
+| `account_set` | `setting` | Change settings / transfers |
+| `server_info` | `kind` INFO\|PING | Server metadata or REST ping |
+
+### Rename map (old -> new + discriminator)
+
+| Old tool | New tool | Discriminator / notes |
+|---|---|---|
+| `create_order` | `order_place` | single order or TP/SL bracket |
+| `place_batch_orders` | `order_place` | `orders=[...]` |
+| `modify_order` | `order_modify` | single (order_id/orig_client_order_id) |
+| `modify_batch_orders` | `order_modify` | `orders=[...]` |
+| `cancel_order` | `order_cancel` | `scope` ID / CLIENT_ID, `market` FUTURES |
+| `cancel_orders` | `order_cancel` | `scope` STRATEGY or ALL (+ `dry_run`) |
+| `cancel_all_orders` | `order_cancel` | `scope` SYMBOL_ALL, `market` FUTURES |
+| `cancel_batch_orders` | `order_cancel` | `scope` LIST, `market` FUTURES |
+| `cancel_spot_order` | `order_cancel` | `scope` ID/CLIENT_ID, `market` SPOT |
+| `cancel_spot_all_orders` | `order_cancel` | `scope` SYMBOL_ALL, `market` SPOT |
+| `get_order` | `order_get` | `market` FUTURES, `open` false |
+| `get_open_order` | `order_get` | `market` FUTURES, `open` true |
+| `get_spot_order` | `order_get` | `market` SPOT, `open` false |
+| `get_spot_open_order` | `order_get` | `market` SPOT, `open` true |
+| `get_open_orders` | `order_list` | `filter` OPEN, `market` FUTURES |
+| `get_all_orders` | `order_list` | `filter` ALL, `market` FUTURES |
+| `get_my_trades` | `order_list` | `filter` MY_TRADES, `market` FUTURES |
+| `list_known_orders` | `order_list` | `filter` KNOWN, `market` FUTURES |
+| `get_spot_open_orders` | `order_list` | `filter` OPEN, `market` SPOT |
+| `get_spot_all_orders` | `order_list` | `filter` ALL, `market` SPOT |
+| `get_spot_my_trades` | `order_list` | `filter` MY_TRADES, `market` SPOT |
+| `get_order_status` | `order_status` | unchanged composite view |
+| `place_strategy_order` | `strategy_place` | raw OTO/OCO/OTOCO |
+| `update_strategy_order` | `strategy_modify` | `mode` UPDATE |
+| `replace_strategy_legs` | `strategy_modify` | `mode` REPLACE |
+| `get_strategy_open_order` | `strategy_get` | `filter` OPEN |
+| `get_strategy_history_order` | `strategy_get` | `filter` HISTORY |
+| `place_chase_order` | `chase_order` | `mode` PLACE |
+| `update_chase_order` | `chase_order` | `mode` UPDATE |
+| `countdown_cancel_all` | `countdown_cancel_all` | unchanged |
+| `create_spot_order` | `spot_place` | unchanged params |
+| `get_ticker` | `market_data` | `kind` TICKER, `market` FUTURES |
+| `get_order_book` | `market_data` | `kind` BOOK, `market` FUTURES |
+| `get_book_ticker` | `market_data` | `kind` BOOK_TICKER, `market` FUTURES |
+| `get_klines` | `market_data` | `kind` KLINES, `market` FUTURES |
+| `get_funding_rate_history` | `market_data` | `kind` FUNDING, `market` FUTURES |
+| `get_funding_info` | `market_data` | `kind` FUNDING_INFO, `market` FUTURES |
+| `get_premium_index` | `market_data` | `kind` PREMIUM, `market` FUTURES |
+| `get_exchange_info` | `market_data` | `kind` EXCHANGE_INFO, `market` FUTURES |
+| `get_remaining_openable_notional` | `market_data` | `kind` OPENABLE_NOTIONAL, `market` FUTURES |
+| `get_spot_ticker` | `market_data` | `kind` TICKER, `market` SPOT |
+| `get_spot_price` | `market_data` | `kind` PRICE, `market` SPOT |
+| `get_spot_order_book` | `market_data` | `kind` BOOK, `market` SPOT |
+| `get_spot_book_ticker` | `market_data` | `kind` BOOK_TICKER, `market` SPOT |
+| `get_spot_klines` | `market_data` | `kind` KLINES, `market` SPOT |
+| `get_spot_exchange_info` | `market_data` | `kind` EXCHANGE_INFO, `market` SPOT |
+| `get_spot_trades` | `market_data` | `kind` TRADES, `market` SPOT |
+| `get_positions` | `account_get` | `view` POSITIONS, `market` FUTURES |
+| `get_balance` | `account_get` | `view` BALANCE, `market` FUTURES |
+| `get_account_info` | `account_get` | `view` ACCOUNT, `market` FUTURES |
+| `get_account_v4` | `account_get` | `view` ACCOUNT_V4, `market` FUTURES |
+| `get_income` | `account_get` | `view` INCOME, `market` FUTURES |
+| `get_commission_rate` | `account_get` | `view` FEES, `market` FUTURES |
+| `get_leverage_bracket` | `account_get` | `view` LEVERAGE_BRACKET, `market` FUTURES |
+| `get_adl_quantile` | `account_get` | `view` ADL, `market` FUTURES |
+| `get_position_margin_history` | `account_get` | `view` MARGIN_HISTORY, `market` FUTURES |
+| `get_multi_assets_mode` | `account_get` | `view` MULTI_ASSETS_MODE, `market` FUTURES |
+| `get_force_orders` | `account_get` | `view` FORCE_ORDERS, `market` FUTURES |
+| `get_spot_account` | `account_get` | `view` ACCOUNT, `market` SPOT |
+| `get_spot_commission_rate` | `account_get` | `view` FEES, `market` SPOT |
+| `get_spot_transaction_history` | `account_get` | `view` TRANSACTIONS, `market` SPOT |
+| `set_leverage` | `account_set` | `setting` SET_LEVERAGE |
+| `set_margin_mode` | `account_set` | `setting` SET_MARGIN_MODE |
+| `set_position_side_dual` | `account_set` | `setting` SET_POSITION_SIDE_DUAL |
+| `get_position_side_dual` | `account_get` | `view` POSITION_SIDE_DUAL, `market` FUTURES (still accepted as `account_set` `setting` GET_POSITION_SIDE_DUAL) |
+| `set_multi_assets_mode` | `account_set` | `setting` SET_MULTI_ASSETS_MODE |
+| `set_stp_mode` | `account_set` | `setting` SET_STP_MODE |
+| `get_stp_mode` | `account_get` | `view` STP_MODE, `market` FUTURES (still accepted as `account_set` `setting` GET_STP_MODE) |
+| `modify_position_margin` | `account_set` | `setting` MODIFY_POSITION_MARGIN |
+| `asset_exchange` | `account_set` | `setting` ASSET_EXCHANGE |
+| `transfer_funds` | `account_set` | `setting` TRANSFER_FUTURES |
+| `transfer_spot_futures` | `account_set` | `setting` TRANSFER_SPOT |
+| `ping` | `server_info` | `kind` PING |
+| `get_server_info` | `server_info` | `kind` INFO |
+| `noop` | (deleted) | no-op wrapper removed in Phase 1 |
+
+Profiles: `--toolset full|core|readonly` (or `ASTER_TOOLSET`), default `full`
+(16 tools); `core` selects 13 (order lifecycle, strategy, `market_data`,
+`account_get`, `spot_place`, `server_info`) and excludes `chase_order`,
+`countdown_cancel_all` and `account_set`; `readonly` disables every write tool (7).
 
 ### Futures — market data (no `account_id`)
 
@@ -109,7 +216,7 @@ The authoritative list is returned by the MCP `tools/list` call or `get_server_i
 `get_my_trades`, `countdown_cancel_all`, `place_batch_orders`, `modify_batch_orders`,
 `cancel_batch_orders`, `cancel_orders`, `place_chase_order`, `update_chase_order`
 
-`create_order` is the **single place-order tool**. Its parameters:
+`order_place` is the **single place-order tool**. Its parameters:
 `account_id`, `symbol`, `side`, `order_type`, `quantity` (optional — forbidden with
 `close_position=true`), `price`, `stop_price`, `time_in_force`, `reduce_only`,
 `close_position`, `working_type`, `price_protect`, `position_side`, `activation_price`,
@@ -125,7 +232,7 @@ The authoritative list is returned by the MCP `tools/list` call or `get_server_i
 ### Futures — leverage, margin, risk & transfers (`account_id`)
 
 `set_leverage`, `set_margin_mode`, `modify_order`, `modify_position_margin`,
-`get_position_margin_history`, `get_adl_quantile`, `get_force_orders`, `noop`,
+`get_position_margin_history`, `get_adl_quantile`, `get_force_orders`,
 `get_multi_assets_mode`, `set_multi_assets_mode`, `asset_exchange`, `transfer_funds`
 (futures-side transfer, `transfer_type`: 1 = spot→futures, 2 = futures→spot)
 
@@ -156,23 +263,24 @@ Full parameters and integration details: [Aster-MCP External Integration Guide](
 
 | Goal | Tool |
 |---|---|
-| Place a plain single order (no TP/SL) | `create_order` |
-| Place an entry with a take-profit and/or stop-loss in one call | `create_order` with `take_profit_price` / `stop_loss_price` |
-| Place an entry with partial TP/SL exits | `create_order` with `take_profit_price` / `stop_loss_price` + `exit_quantity` |
-| Preview the exact request a `create_order` call would send | `create_order` with `dry_run=true` |
-| Place a raw OTO / OCO / OTOCO bracket with custom legs | `place_strategy_order` |
-| Amend the trigger price of a TP/SL exit leg of a bracket | `replace_strategy_legs` |
-| Update several sub-orders of a bracket in place | `update_strategy_order` |
-| Amend a resting LIMIT order's price/quantity | `modify_order` (LIMIT only) |
-| Cancel one order | `cancel_order` |
-| Cancel a whole bracket (all legs, per-leg results) | `cancel_orders` with `strategy_id` / `client_strategy_id` |
-| Cancel everything open on a symbol | `cancel_orders` with `cancel_all=true` (or `cancel_all_orders`) |
-| Check what is open / bracket coverage on a symbol | `get_order_status` |
-| See what this server placed (local journal, no API call) | `list_known_orders` |
-| Place a market or conditional (STOP / TAKE_PROFIT / trailing) order | `create_order` with the matching `order_type` |
-| Place a BBO-pegged order | `create_order` with `peg_price_type` and `price="0"` |
-| Place a chase order | `place_chase_order` |
-| Place a batch of up to 5 orders | `place_batch_orders` |
+| Place a plain single order (no TP/SL) | `order_place` |
+| Place an entry with a take-profit and/or stop-loss in one call | `order_place` with `take_profit_price` / `stop_loss_price` |
+| Place an entry with partial TP/SL exits | `order_place` with `take_profit_price` / `stop_loss_price` + `exit_quantity` |
+| Preview the exact request an `order_place` call would send | `order_place` with `dry_run=true` |
+| Place a raw OTO / OCO / OTOCO bracket with custom legs | `strategy_place` |
+| Amend the trigger price of a TP/SL exit leg of a bracket | `strategy_modify` with `mode=REPLACE` |
+| Update several sub-orders of a bracket in place | `strategy_modify` with `mode=UPDATE` |
+| Amend a resting LIMIT order's price/quantity | `order_modify` (LIMIT only) |
+| Cancel one order | `order_cancel` with `scope=ID` (or `CLIENT_ID`) |
+| Cancel a whole bracket (all legs, per-leg results) | `order_cancel` with `scope=STRATEGY` and `strategy_id` / `client_strategy_id` |
+| Cancel everything open on a symbol | `order_cancel` with `scope=ALL` (`dry_run=true` to preview) |
+| Check what is open / bracket coverage on a symbol | `order_status` |
+| See what this server placed (local journal, no API call) | `order_list` with `filter=KNOWN` |
+| Place a market or conditional (STOP / TAKE_PROFIT / trailing) order | `order_place` with the matching `order_type` |
+| Place a BBO-pegged order | `order_place` with `peg_price_type` and `price="0"` |
+| Place a chase order | `chase_order` with `mode=PLACE` |
+| Place a batch of up to 5 orders | `order_place` with `orders=[...]` |
+| List or query orders / trades | `order_list` with `filter=OPEN|ALL|KNOWN|MY_TRADES` and `market` |
 
 ## Order options
 
@@ -344,10 +452,10 @@ closePosition+reduceOnly, cancelling a strategy leg, OCO-only, and the callbackR
 - `get_leverage_bracket` still exists (it now talks to the plural `leverageBrackets`
   endpoint).
 - The spot API moved from `/api/v1/*` to `/api/v3/*`; futures are on `/fapi/v3/*`.
-- New tool surface: 75 tools (was 41), including batch/chase orders, STP mode,
+- New tool surface: 16 tools, including batch/chase orders, STP mode,
   hedge-mode (`position_side_dual`), `countdown_cancel_all`, strategy (bracket) orders,
   the local order journal, and extra market-data/risk tools.
-- The old separate bracket tool has been folded away; `create_order` with
+- The old separate bracket tool has been folded away; `order_place` with
   `take_profit_price` / `stop_loss_price` is the single place-order tool.
 - `create_spot_order` no longer defaults `time_in_force` to `GTC` — pass it explicitly for
   LIMIT orders and omit it for MARKET orders.
@@ -371,7 +479,7 @@ aster-mcp/
 │   ├── preflight.py       # Cached exchangeInfo filter checker (wired into create_order)
 │   ├── journal.py         # Local JSONL order journal
 │   ├── tools.py           # MCP tool implementations
-│   ├── simple_server.py   # FastMCP server (75 tools)
+│   ├── simple_server.py   # FastMCP server (16 tools)
 │   └── cli.py
 ├── docs/
 │   └── Aster-MCP-External-Integration.md

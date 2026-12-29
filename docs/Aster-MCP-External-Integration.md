@@ -10,7 +10,7 @@
 - **Protocol**: MCP (implemented with FastMCP 2.x; transport options below).
 - **Compatible with**: Claude, Cursor, LangChain, CrewAI, AutoGen, and other MCP-capable AI frameworks.
 - **Security**: Credentials (user / signer / private key) are stored only on the machine running Aster MCP, encrypted with Fernet; communication between the MCP client and Aster MCP is local or on a controlled network.
-- **Tool surface**: **75 MCP tools** (futures market data, futures account/trading, strategy/bracket orders, spot, transfers, risk, system info).
+- **Tool surface**: **16 consolidated MCP tools** (futures market data, futures account/trading, strategy/bracket orders, spot, transfers, risk, system info). Phase 2 merged the earlier 74 per-endpoint tools via discriminators; see the README rename map.
 - **API reference**: <https://github.com/asterdex/api-docs> (current V3 futures and spot references).
 
 ---
@@ -132,8 +132,20 @@ Signed requests are built by `signing.py`:
 ---
 ## 5. Tool List and Parameter Summary
 
-The following is the current tool set (75 tools); the authoritative list is from
-`get_server_info` or MCP `tools/list`.
+The following is the current tool set (16 tools); the authoritative list is from
+`server_info` (kind=INFO) or MCP `tools/list`.
+
+> **Phase 2 consolidation:** the old per-endpoint tool names were merged into 16
+tools with discriminators. Examples: `create_order` -> `order_place`; `cancel_order` /
+`cancel_orders` / `cancel_all_orders` / `cancel_batch_orders` / `cancel_spot_*` ->
+`order_cancel` (`scope`, `market`); `get_order` / `get_open_order` / `get_spot_*_order`
+-> `order_get` (`market`, `open`); `get_open_orders` / `get_all_orders` /
+`get_spot_*_orders` / `list_known_orders` / `get_*_trades` -> `order_list` (`filter`,
+`market`); market tools -> `market_data` (`kind`, `market`); account reads ->
+`account_get` (`view`, `market`); account settings/transfers -> `account_set`
+(`setting`); `ping` / `get_server_info` -> `server_info` (`kind`). The full old -> new
+table lives in the README rename map. The tables below list the pre-Phase-2 names and
+their parameters.
 
 ### 5.1 Futures – Market Data (no account_id)
 

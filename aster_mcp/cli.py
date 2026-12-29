@@ -110,7 +110,9 @@ def _interactive_setup(cm: ConfigManager) -> None:
 @click.option("--port", default=9002, help="Service port", type=int)
 @click.option("--host", default="127.0.0.1", help="Service host")
 @click.option("--daemon", "-d", is_flag=True, help="Run in the background")
-def start(port: int, host: str, daemon: bool) -> None:
+@click.option("--toolset", type=click.Choice(["full", "core", "readonly"]), default=None,
+              help="Tool profile (default: full, or ASTER_TOOLSET env)")
+def start(port: int, host: str, daemon: bool, toolset: Optional[str]) -> None:
     """Start the MCP service"""
     try:
         if _is_server_running(port):
@@ -123,9 +125,9 @@ def start(port: int, host: str, daemon: bool) -> None:
             sys.exit(1)
         click.echo(f"Starting Aster MCP service... {host}:{port}")
         if daemon:
-            _start_daemon(host, port)
+            _start_daemon(host, port, toolset)
         else:
-            server = SimpleAsterMCPServer(port=port, host=host)
+            server = SimpleAsterMCPServer(port=port, host=host, toolset=toolset)
             try:
                 signal.signal(signal.SIGINT, lambda s, f: sys.exit(0))
                 signal.signal(signal.SIGTERM, lambda s, f: sys.exit(0))
@@ -323,12 +325,14 @@ def _is_server_running(port: int) -> bool:
         return False
 
 
-def _start_daemon(host: str, port: int) -> None:
+def _start_daemon(host: str, port: int, toolset: Optional[str] = None) -> None:
     import subprocess
     pid_dir = Path.home() / ".config" / "aster-mcp"
     pid_dir.mkdir(parents=True, exist_ok=True)
     pid_file = pid_dir / f"mcp_{port}.pid"
     cmd = [sys.executable, "-m", "aster_mcp.cli", "start", "--host", host, "--port", str(port)]
+    if toolset:
+        cmd += ["--toolset", toolset]
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     pid_file.write_text(str(proc.pid))
     time.sleep(2)

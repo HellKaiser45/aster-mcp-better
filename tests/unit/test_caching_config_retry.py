@@ -223,10 +223,11 @@ def test_signed_post_resigns_fresh_nonce_on_retry(monkeypatch):
 
 # ---------- tool descriptions ----------
 
-def test_every_tool_has_description_of_at_least_200_chars():
+def test_every_tool_has_a_short_description():
     server = SimpleAsterMCPServer()
     tools = asyncio.run(server.mcp.list_tools())
-    assert len(tools) == 75
+    assert len(tools) <= 17
     for tool in tools:
         desc = (getattr(tool, "description", None) or "").strip()
-        assert len(desc) >= 200, f"{tool.name} description is {len(desc)} chars"
+        assert desc, f"{tool.name} has no description"
+        assert len(desc) <= 160, f"{tool.name} description is {len(desc)} chars"

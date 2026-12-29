@@ -696,7 +696,7 @@ class AsterMCPTools:
         return self._public_futures().get_book_ticker(s)
 
     # ---------- Account and positions ----------
-    def get_balance(self, account_id: str) -> Dict[str, Any]:
+    def get_balance(self, account_id: str) -> List[Dict[str, Any]]:
         return self._get_client(account_id).get_account_balance()
 
     def get_positions(self, account_id: str, symbol: Optional[str] = None) -> List[Dict[str, Any]]:
