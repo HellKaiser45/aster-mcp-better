@@ -87,7 +87,9 @@ def test_url_encoding_happens():
 
 
 def test_nonces_strictly_increasing_same_millisecond(monkeypatch):
+    monkeypatch.setattr(signing, "_LAST_NONCE", {})
     monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
+    monkeypatch.setattr(signing.time, "time_ns", lambda: 1700000000123000000)
     signer = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
     nonces = []
     for _ in range(5):
@@ -97,11 +99,83 @@ def test_nonces_strictly_increasing_same_millisecond(monkeypatch):
 
 
 def test_nonces_are_microsecond_timestamps(monkeypatch):
+    monkeypatch.setattr(signing, "_LAST_NONCE", {})
     monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
+    monkeypatch.setattr(signing.time, "time_ns", lambda: 1700000000123000000)
     signer = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
     signer.sign_params({"symbol": "ASTERUSDT"})
     nonce = signer.last_nonce
     assert str(nonce).startswith("1700000000123")
+
+
+def test_two_signers_same_address_frozen_clock_distinct_nonces(monkeypatch):
+    monkeypatch.setattr(signing, "_LAST_NONCE", {})
+    monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
+    monkeypatch.setattr(signing.time, "time_ns", lambda: 1700000000123000000)
+    signer_a = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
+    signer_b = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
+    signer_a.sign_params({"symbol": "ASTERUSDT"})
+    signer_b.sign_params({"symbol": "ASTERUSDT"})
+    assert signer_a.last_nonce == 1700000000123000
+    assert signer_b.last_nonce == 1700000000123001
+    assert signer_b.last_nonce > signer_a.last_nonce
+
+
+def test_two_signers_different_addresses_do_not_interfere(monkeypatch):
+    monkeypatch.setattr(signing, "_LAST_NONCE", {})
+    monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
+    monkeypatch.setattr(signing.time, "time_ns", lambda: 1700000000123000000)
+    signer_a = EIP712Signer(
+        signer="0x" + "aa" * 20, private_key=TEST_KEY, user=TEST_USER
+    )
+    signer_b = EIP712Signer(
+        signer="0x" + "bb" * 20, private_key=TEST_KEY, user=TEST_USER
+    )
+    signer_a.sign_params({"symbol": "ASTERUSDT"})
+    signer_b.sign_params({"symbol": "ASTERUSDT"})
+    signer_a.sign_params({"symbol": "ASTERUSDT"})
+    assert signer_a.last_nonce is not None
+    # B starts from the frozen clock, unaffected by A's issued nonce
+    assert signer_b.last_nonce == 1700000000123000
+    # A's second nonce advances independently
+    assert signer_a.last_nonce == 1700000000123001
+
+
+def test_force_nonce_does_not_drag_shared_counter_backwards(monkeypatch):
+    monkeypatch.setattr(signing, "_LAST_NONCE", {})
+    monkeypatch.setattr(signing.time, "time", lambda: 1700000000.123)
+    monkeypatch.setattr(signing.time, "time_ns", lambda: 1700000000123000000)
+    signer = EIP712Signer(signer=TEST_SIGNER, private_key=TEST_KEY, user=TEST_USER)
+    signer.sign_params({"symbol": "ASTERUSDT"})
+    first = signer.last_nonce
+    signer.sign_params({"symbol": "ASTERUSDT"}, force_nonce=5)
+    assert signer.last_nonce == 5
+    signer.sign_params({"symbol": "ASTERUSDT"})
+    assert signer.last_nonce == first + 1
+
+
+def test_next_nonce_concurrent_threads_all_distinct():
+    import threading
+
+    addr = "0x" + "cc" * 20
+    count = 32
+    barrier = threading.Barrier(count)
+    results = []
+    lock = threading.Lock()
+
+    def worker():
+        barrier.wait()
+        value = signing.next_nonce(addr)
+        with lock:
+            results.append(value)
+
+    threads = [threading.Thread(target=worker) for _ in range(count)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == count
+    assert len(set(results)) == count
 
 
 def test_caller_dict_not_mutated():

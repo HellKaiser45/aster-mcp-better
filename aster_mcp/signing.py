@@ -35,6 +35,37 @@ def require_eth_account() -> None:
         )
 
 
+_NONCE_LOCK = threading.Lock()
+_LAST_NONCE: dict[str, int] = {}
+
+
+def next_nonce(signer: str) -> int:
+    """Return the next strictly increasing microsecond nonce for ``signer``.
+
+    Shared process-wide across every EIP712Signer instance for the same
+    signer address, so separate futures/spot clients cannot collide.
+    """
+    key = signer.strip().lower()
+    with _NONCE_LOCK:
+        now_us = time.time_ns() // 1000
+        last = _LAST_NONCE.get(key, 0)
+        nonce = now_us if now_us > last else last + 1
+        _LAST_NONCE[key] = nonce
+        return nonce
+
+
+def is_nonce_rejection(status: Any, body: Any) -> bool:
+    """True when an exchange response is a -1000 "Nonce used" rejection."""
+    if status != 400:
+        return False
+    if not isinstance(body, Mapping):
+        return False
+    if body.get("code") != -1000:
+        return False
+    msg = body.get("msg")
+    return isinstance(msg, str) and "nonce" in msg.lower()
+
+
 class EIP712Signer:
     """EIP-712 signer for Aster V3 requests."""
 
@@ -44,20 +75,7 @@ class EIP712Signer:
         self._private_key = private_key.strip()
         if self._private_key and not self._private_key.startswith("0x"):
             self._private_key = "0x" + self._private_key
-        self._last_nonce_ms = 0
-        self._nonce_seq = 0
-        self._nonce_lock = threading.Lock()
         self.last_nonce: Optional[int] = None
-
-    def _bump_nonce_locked(self) -> int:
-        """Compute the next nonce; caller must hold ``self._nonce_lock``."""
-        now_ms = int(time.time() * 1000)
-        if now_ms == self._last_nonce_ms:
-            self._nonce_seq += 1
-        else:
-            self._last_nonce_ms = now_ms
-            self._nonce_seq = 0
-        return now_ms * 1000 + self._nonce_seq
 
     def sign_params(
         self,
@@ -78,12 +96,11 @@ class EIP712Signer:
         """
         require_eth_account()
         d = {k: str(v) for k, v in params.items()}
-        with self._nonce_lock:
-            if force_nonce is not None:
-                nonce = int(force_nonce)
-            else:
-                nonce = self._bump_nonce_locked()
-            self.last_nonce = nonce
+        if force_nonce is not None:
+            nonce = int(force_nonce)
+        else:
+            nonce = next_nonce(self.signer)
+        self.last_nonce = nonce
         d["nonce"] = str(nonce)
         if include_user and self.user is not None:
             d["user"] = self.user

@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .order_rules import OrderSpecError, build_spot_order_params
-from .signing import EIP712Signer
+from .signing import EIP712Signer, is_nonce_rejection
 
 _MAX_ATTEMPTS = 3
 _RETRY_BASE_DELAY = 0.5
@@ -132,6 +132,14 @@ class AsterSpotClientV3:
                 time.sleep(_retry_delay(attempt, resp))
                 continue
             if status >= 400:
+                body = None
+                try:
+                    body = resp.json()
+                except Exception:
+                    body = None
+                if is_nonce_rejection(status, body) and attempt < _MAX_ATTEMPTS:
+                    time.sleep(_retry_delay(attempt, resp))
+                    continue
                 raise RuntimeError(
                     f"Aster Spot API {status} on {method} {endpoint}: "
                     f"{resp.text[:500]}"

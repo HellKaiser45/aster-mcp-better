@@ -706,20 +706,145 @@ def _coerce_flag_bool(param: str, value: Any) -> bool:
     )
 
 
+# snake_case (and any other spelling) aliases accepted on a strategy leg,
+# mapped to the canonical camelCase wire names before validation.
+_STRATEGY_LEG_KEY_ALIASES: Dict[str, str] = {
+    "strategy_sub_id": "strategySubId",
+    "security_type": "securityType",
+    "position_side": "positionSide",
+    "stop_price": "stopPrice",
+    "time_in_force": "timeInForce",
+    "working_type": "workingType",
+    "reduce_only": "reduceOnly",
+    "close_position": "closePosition",
+    "client_order_id": "clientOrderId",
+    "activation_price": "activationPrice",
+    "callback_rate": "callbackRate",
+    "peg_price_type": "pegPriceType",
+    "first_driven_id": "firstDrivenId",
+    "first_driven_on": "firstDrivenOn",
+    "first_trigger": "firstTrigger",
+    "second_driven_id": "secondDrivenId",
+    "second_driven_on": "secondDrivenOn",
+    "second_trigger": "secondTrigger",
+    "price_protect": "priceProtect",
+}
+
+_STRATEGY_LEG_ENUM_FIELDS: Tuple[str, ...] = (
+    "side",
+    "type",
+    "positionSide",
+    "workingType",
+    "timeInForce",
+    "firstDrivenOn",
+    "secondDrivenOn",
+    "firstTrigger",
+    "secondTrigger",
+)
+
+# STRING-typed scalar leg fields on the wire (an int strategySubId returns
+# -1102), coerced to str before json.dumps.
+_STRATEGY_LEG_STRING_FIELDS: Tuple[str, ...] = (
+    "strategySubId",
+    "securityType",
+    "symbol",
+    "side",
+    "type",
+    "positionSide",
+    "timeInForce",
+    "workingType",
+    "quantity",
+    "price",
+    "stopPrice",
+    "activationPrice",
+    "callbackRate",
+    "pegPriceType",
+    "clientOrderId",
+    "firstDrivenId",
+    "firstDrivenOn",
+    "firstTrigger",
+    "secondDrivenId",
+    "secondDrivenOn",
+    "secondTrigger",
+)
+
+_CANONICAL_LEG_KEYS = frozenset(_LEG_ALLOWED_FIELDS) | frozenset(
+    _STRATEGY_LEG_KEY_ALIASES.values()
+)
+
+_LEG_KEY_LOOKUP: Dict[str, str] = {
+    **{key.lower(): key for key in _CANONICAL_LEG_KEYS},
+    **{
+        alias.lower(): canonical
+        for alias, canonical in _STRATEGY_LEG_KEY_ALIASES.items()
+    },
+}
+
+
+def _has_strategy_sub_id(leg: Mapping[str, Any]) -> bool:
+    value = leg.get("strategySubId")
+    return value is not None and str(value).strip() != ""
+
+
 def normalize_strategy_legs(
-    strategy_type: str, legs: Iterable[Mapping[str, Any]]
+    strategy_type: str,
+    legs: Iterable[Mapping[str, Any]],
+    *,
+    assign_ids: bool = True,
 ) -> List[dict]:
-    """Deep-copy strategy legs and coerce the flag fields to real bools."""
+    """Deep-copy strategy legs, alias snake_case keys and coerce fields.
+
+    Accepts snake_case key aliases (and any casing of the canonical names),
+    mapping them to the camelCase wire names. Coerces closePosition/reduceOnly
+    to real bools, uppercases the string enum fields and stringifies the
+    STRING-typed scalar wire fields (e.g. an int quantity/price/strategySubId).
+    When ``assign_ids`` is True, legs without a non-empty ``strategySubId``
+    get their 1-based position as the id. Missing ``securityType`` defaults to
+    USDT_FUTURES.
+    """
     _normalize_order_type(strategy_type, STRATEGY_TYPE, param_name="strategyType")
     normalized: List[dict] = []
-    for leg in legs:
+    for idx, leg in enumerate(legs):
         if not isinstance(leg, Mapping):
             raise _err("leg", "strategy sub-order must be a mapping/dict")
-        out = copy.deepcopy(dict(leg))
+        src = copy.deepcopy(dict(leg))
+        out: Dict[str, Any] = {}
+        canonical_sources: Dict[str, Any] = {}
+        for key, value in src.items():
+            if isinstance(key, str) and key.lower() in _LEG_KEY_LOOKUP:
+                canonical = _LEG_KEY_LOOKUP[key.lower()]
+                if canonical in canonical_sources and canonical_sources[canonical] != key:
+                    raise OrderSpecError(
+                        f"leg[{idx}]: conflicting keys "
+                        f"{canonical_sources[canonical]!r} and {key!r} both map "
+                        f"to {canonical!r}",
+                        param=canonical,
+                    )
+                canonical_sources[canonical] = key
+                out[canonical] = value
+            else:
+                out[key] = value
         for field in ("closePosition", "reduceOnly"):
             if field in out and out[field] is not None:
                 out[field] = _coerce_flag_bool(field, out[field])
+        for field in _STRATEGY_LEG_ENUM_FIELDS:
+            if field in out and isinstance(out[field], str):
+                out[field] = out[field].upper()
+        for field in _STRATEGY_LEG_STRING_FIELDS:
+            if field in out and out[field] is not None:
+                value = out[field]
+                if not isinstance(value, (list, tuple, dict, set)):
+                    out[field] = str(value)
         normalized.append(out)
+
+    if assign_ids:
+        for i, leg in enumerate(normalized):
+            if not _has_strategy_sub_id(leg):
+                leg["strategySubId"] = str(i + 1)
+
+    for leg in normalized:
+        if leg.get("securityType") is None:
+            leg["securityType"] = "USDT_FUTURES"
     return normalized
 
 

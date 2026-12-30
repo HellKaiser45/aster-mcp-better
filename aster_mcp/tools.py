@@ -1994,7 +1994,11 @@ class AsterMCPTools:
                 f"strategy_type {st} accepts at most {max_items} sub_orders; "
                 f"got {len(sub_orders)}"
             )
-        for order in sub_orders:
+        try:
+            legs = normalize_strategy_legs(st, sub_orders, assign_ids=False)
+        except OrderSpecError as exc:
+            raise ValueError(str(exc)) from exc
+        for order in legs:
             try:
                 validate_strategy_update_leg(order, st)
             except OrderSpecError as exc:
@@ -2002,7 +2006,7 @@ class AsterMCPTools:
         response = self._get_client(account_id).update_strategy_order(
             strategy_id=strategy_id,
             strategy_type=st,
-            sub_orders=sub_orders,
+            sub_orders=legs,
         )
         _check_strategy_failure(response, "update")
         return response

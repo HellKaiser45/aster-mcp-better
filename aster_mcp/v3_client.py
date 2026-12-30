@@ -27,7 +27,7 @@ from .order_rules import (
     validate_strategy_update_leg,
     wire_strategy_triggers,
 )
-from .signing import EIP712Signer
+from .signing import EIP712Signer, is_nonce_rejection
 
 _MAX_ATTEMPTS = 3
 _RETRY_BASE_DELAY = 0.5
@@ -198,6 +198,14 @@ class AsterClientV3:
                 time.sleep(_retry_delay(attempt, resp))
                 continue
             if status >= 400:
+                body = None
+                try:
+                    body = resp.json()
+                except Exception:
+                    body = None
+                if is_nonce_rejection(status, body) and attempt < _MAX_ATTEMPTS:
+                    time.sleep(_retry_delay(attempt, resp))
+                    continue
                 raise RuntimeError(
                     f"Aster API {status} on {method} {endpoint}: "
                     f"{resp.text[:500]}"
@@ -725,7 +733,9 @@ class AsterClientV3:
         sub_orders: List[Dict[str, Any]],
     ) -> Any:
         try:
-            sub_orders = normalize_strategy_legs(strategy_type, sub_orders)
+            sub_orders = normalize_strategy_legs(
+                strategy_type, sub_orders, assign_ids=False
+            )
             for leg in sub_orders:
                 validate_strategy_update_leg(leg, strategy_type)
         except OrderSpecError as exc:

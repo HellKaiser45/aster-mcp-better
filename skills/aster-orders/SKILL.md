@@ -90,7 +90,10 @@ Leg cardinality is enforced: OTO = 2 legs, OCO = 2 legs, OTOCO = 3 legs.
 
 Every leg needs `strategySubId`, `securityType`, `symbol`, `side`, `type`.
 `strategySubId` is a **string**, sequential from `"1"` matching array
-position. `securityType` is `USDT_FUTURES`, `COIN_FUTURES` or `OPTIONS`.
+position; when placing through the MCP tools it is auto-filled `1..N` if you
+omit it on every leg, `securityType` defaults to `USDT_FUTURES`, and both
+camelCase and snake_case keys are accepted. `securityType` is `USDT_FUTURES`,
+`COIN_FUTURES` or `OPTIONS`.
 Per-type mandatory fields apply to each leg too (LIMIT: `timeInForce`,
 `quantity`, `price`; MARKET: `quantity`; STOP/TAKE_PROFIT: `quantity`,
 `price`, `stopPrice`; STOP_MARKET/TAKE_PROFIT_MARKET: `stopPrice`;

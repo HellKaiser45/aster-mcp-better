@@ -74,14 +74,15 @@ ChaseQuantityUnit = Literal["BASE", "QUOTE"]
 ChaseOffsetType = Literal["ABSOLUTE", "PERCENTAGE"]
 
 _STRATEGY_SUB_ORDERS_DESCRIPTION = (
+    "dicts; snake/camel keys ok; strategySubId auto 1..N; securityType "
+    "default USDT_FUTURES; OTO/OCO=2 legs, OTOCO=3. "
     "type " + "/".join(FUTURES_ORDER_TYPES)
-    + "; securityType " + "/".join(SECURITY_TYPE)
-    + "; pegPriceType " + "/".join(PEG_PRICE_TYPE_STRATEGY)
-    + "; timeInForce " + "/".join(STRATEGY_TIME_IN_FORCE)
-    + "; drivenOn " + "/".join(DRIVEN_ON)
-    + "; trigger " + "/".join(TRIGGER)
-    + ". Mandatory: strategySubId,securityType,symbol,side,type. "
-    "firstDrivenId/secondDrivenId auto-filled; override ok. "
+    + ";securityType " + "/".join(SECURITY_TYPE)
+    + ";pegPriceType " + "/".join(PEG_PRICE_TYPE_STRATEGY)
+    + ";" + "/".join(STRATEGY_TIME_IN_FORCE)
+    + ";" + "/".join(DRIVEN_ON)
+    + ";" + "/".join(TRIGGER)
+    + ". symbol,side,type needed. firstDrivenId/secondDrivenId auto. "
     "aster://ref/orders"
 )
 

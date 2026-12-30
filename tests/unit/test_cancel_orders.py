@@ -358,7 +358,7 @@ def test_replace_strategy_legs_rebuilds_and_sends_new_price():
     assert sid == 42
     assert stype == "OTOCO"
     leg = sub_orders[0]
-    assert leg["strategySubId"] == 2
+    assert leg["strategySubId"] == "2"
     assert leg["type"] == "TAKE_PROFIT_MARKET"
     assert leg["stopPrice"] == "51500"
     # existing fields preserved as real booleans
@@ -401,7 +401,7 @@ def test_replace_strategy_legs_by_sub_id():
         "main", "BTCUSDT", new_price=47000, strategy_id=42, strategy_sub_id=3
     )
     updates = [c for c in fake.calls if c[0] == "update_strategy_order"]
-    assert updates[0][3][0]["strategySubId"] == 3
+    assert updates[0][3][0]["strategySubId"] == "3"
     assert updates[0][3][0]["stopPrice"] == "47000"
     assert res["role"] == "stop_loss"
 
@@ -602,7 +602,7 @@ def test_replace_strategy_legs_from_literal_doc_fixture():
     updates = [c for c in fake.calls if c[0] == "update_strategy_order"]
     assert len(updates) == 1
     leg = updates[0][3][0]
-    assert leg["strategySubId"] == 2
+    assert leg["strategySubId"] == "2"
     assert leg["type"] == "TAKE_PROFIT_MARKET"
     assert leg["stopPrice"] == "51500"
     # response vocabulary FUTURE normalised via journal security_type

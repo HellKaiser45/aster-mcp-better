@@ -560,6 +560,60 @@ def test_place_strategy_order_tool_dry_run_returns_wired_plan():
     assert '"closePosition":true' in plan["payload"]["subOrderList"]
 
 
+def test_place_strategy_order_dry_run_stringifies_numeric_fields():
+    import json
+
+    fake = _FakeClient()
+    tools = _tools_with_client(fake)
+    plan = tools.place_strategy_order(
+        account_id="main",
+        strategy_type="OTOCO",
+        sub_orders=[
+            {
+                "symbol": "BTCUSDT",
+                "side": "buy",
+                "type": "limit",
+                "quantity": 0.01,
+                "price": 50000,
+                "time_in_force": "gtc",
+                "strategy_sub_id": 1,
+            },
+            {
+                "symbol": "BTCUSDT",
+                "side": "sell",
+                "type": "take_profit_market",
+                "stop_price": 52000,
+                "close_position": True,
+                "strategy_sub_id": 2,
+            },
+            {
+                "symbol": "BTCUSDT",
+                "side": "sell",
+                "type": "stop_market",
+                "stop_price": 48000,
+                "close_position": True,
+                "strategy_sub_id": 3,
+            },
+        ],
+        dry_run=True,
+    )
+    assert fake.calls == []
+    sub_list = plan["payload"]["subOrderList"]
+    parsed = json.loads(sub_list)
+    entry = parsed[0]
+    assert entry["quantity"] == "0.01"
+    assert entry["price"] == "50000"
+    assert entry["strategySubId"] == "1"
+    assert isinstance(entry["quantity"], str)
+    assert isinstance(entry["price"], str)
+    assert isinstance(entry["strategySubId"], str)
+    for exit_leg in parsed[1:]:
+        assert isinstance(exit_leg["stopPrice"], str)
+        assert exit_leg["closePosition"] is True
+    assert '"closePosition":true' in sub_list
+    assert '"closePosition":"true"' not in sub_list
+
+
 def test_built_bracket_exit_legs_have_no_price_protect_key():
     fake = _FakeClient()
     tools = _tools_with_client(fake)

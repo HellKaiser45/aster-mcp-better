@@ -66,6 +66,11 @@ Spot `MARKET` requires either `quantity` or `quoteOrderQty` (one-of).
 
 Base mandatory on every leg: `strategySubId`, `securityType`, `symbol`, `side`, `type`.
 
+When placing through the MCP tools, `strategySubId` is auto-filled `1..N` if the
+caller omits it on every leg, `securityType` defaults to `USDT_FUTURES`, and
+snake_case keys (e.g. `stop_price`, `time_in_force`) are accepted and mapped to
+the camelCase wire names. On update, ids are not auto-numbered.
+
 Each leg also needs BOTH `firstDrivenId` and `secondDrivenId`, each equal to one of the strategy's `strategySubId` values. `strategySubId` is a string, sequential from `"1"` matching array position.
 
 Allowed leg fields: activationPrice, callbackRate, clientOrderId, closePosition, firstDrivenId, firstDrivenOn, firstTrigger, pegPriceType, positionSide, price, quantity, reduceOnly, secondDrivenId, secondDrivenOn, secondTrigger, securityType, side, stopPrice, strategySubId, symbol, timeInForce, type, workingType.
