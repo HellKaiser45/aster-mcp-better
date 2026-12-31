@@ -11,10 +11,10 @@ Never hard-code a symbol: read it from the symbol bar, and use it in the
 
 | What | How to find it |
 |---|---|
-| A visible tab | button with `data-value` — `MARKET`, `LIMIT`, or the last module chosen |
-| Full module list | the tab's chevron: `[aria-label="dropdown"]`, or click the third tab a second time |
+| A visible tab | `button[role="tab"][data-value]` — `MARKET`, `LIMIT`, or the last module chosen (`SCALED_ORDER`, `TWAP`, …); the selected one has `aria-selected="true"` |
+| Full module list | the chevron **inside the order-type `[role="tablist"]`**: `[aria-label="dropdown"]` (the page has other `aria-label="dropdown"` icons — the symbol picker and inputs — so scope it to that tablist), or click the third tab a second time |
 | A module in that list | `role=option`, label text (`Conditional`, `Trailing Stop`, `Post Only`, `Scaled Order`, `TWAP`, `Chase Order`) |
-| Known `data-value` values | `MARKET`, `LIMIT`, `SCALED_ORDER`, `TWAP`, `CHASE_ORDER` and the labels above |
+| Known `data-value` values | `MARKET`, `LIMIT`, `SCALED_ORDER`, `TWAP` (verified live); the module menu offers `Conditional`, `Trailing Stop`, `Post Only`, `TWAP`, `Scaled Order`, `Chase Order` |
 
 The third tab's label is a **memory** of the last module chosen; it is not a fixed
 "Conditional" tab.
@@ -23,18 +23,20 @@ The third tab's label is a **memory** of the last module chosen; it is not a fix
 
 | Field | Anchor |
 |---|---|
-| size | `input[name="orderSize"]` (other panels: `input[name="amount"]`) |
-| price | price input next to size when the module asks for a price |
+| size | `input[name="orderSize"]` (id `form_qty_input`; other panels: `input[name="amount"]`) |
+| price | `input[name="limitPrice"]` — present only on modules that ask for a price |
 | time in force | dropdown next to the price; options are `GTC` and `IOC` |
-| hidden order | checkbox `input[name="hiddenOrder"]` (label `Hidden Order`) |
+| hidden order | checkbox `input[name="hiddenOrder"]` (label `Hidden Order`) — present on limit-based modules, **absent on the Market tab** |
 | reduce only | checkbox `input[name="reduceOnly"]` (label `Reduce-Only`) |
-| slippage tolerance | checkbox `#slippage-tolerance` + the percent input beside it (Market tab; also Conditional when order price type is Market) |
+| slippage tolerance | the toggle `#slippage-tolerance` (a button, not a checkbox) + the unnamed percent input beside it (Market tab; also Conditional when order price type is Market) |
 | TP/SL expander | checkbox `input[name="showTpSl"]` |
 | trigger source (Conditional) | a plain button labelled `Mark` or `Last`, opening a two-option list |
 | TP and SL trigger sources | two separate dropdown buttons, each labelled `Mark` or `Last` |
 
-Read `placeholder` / `min` / `max` on the slippage field: the range shown is the
-symbol's own cap. Read the unit selector beside size before typing.
+Read `placeholder` on the slippage percent input: the range shown is the symbol's
+own `marketTakeBound`, expressed in **percent** — verified live, BTCUSDT
+(`marketTakeBound` 0.02) shows `0.1 ~ 2`, NATGASUSDT (0.10) shows `0.1 ~ 10`.
+Read the unit selector beside size before typing.
 
 ## Submitting and feedback
 
@@ -57,8 +59,8 @@ Position row controls:
 
 | Control | Anchor |
 |---|---|
-| partial TP/SL | `[data-id="<SYMBOL>_partialTpsl"]` |
-| TP/SL for the whole position | `[data-id="<SYMBOL>_tpslForPosition"]` |
+| partial TP/SL | `[data-id="<SYMBOL>_partialTpsl"]` (verified live: `XAUUSDT_partialTpsl`; the same elements exist unprefixed as a row template) |
+| TP/SL for the whole position | `[data-id="<SYMBOL>_tpslForPosition"]` (verified live: `XAUUSDT_tpslForPosition`) |
 | close position | the row's close action (market close) |
 
 Open-order row controls are buttons labelled `Modify order`, `Chase`, `Cancel`.

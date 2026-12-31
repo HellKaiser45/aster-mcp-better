@@ -72,8 +72,8 @@ next to the size box.
 **Limit / Market**
 - Click `Limit` (or `Market`), type the size, type the price on Limit.
 - `Market` with a cap: tick the **Slippage Tolerance** box and enter a percent.
-  The field's placeholder states its allowed range for this symbol; that range is
-  the symbol's `marketTakeBound`. Out-of-range is refused on submit.
+  The field's placeholder states its allowed range for this symbol, in percent
+  (the symbol's `marketTakeBound` × 100). Out-of-range is refused on submit.
 - What to look for: on submit a toast reports the result; the order appears in
   **Open Orders** immediately for a Limit, and a fill appears under **Positions**
   (or as a position change) for a Market.
