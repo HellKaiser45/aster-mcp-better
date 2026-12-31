@@ -187,3 +187,25 @@ of `quantity` (one of the two). Spot self-trading protection modes are
 For the complete allowed/mandatory table per type, enums, bounds and
 cross-field rules, read `aster://ref/orders` (generated from
 `order_rules.py`) or `references/order-matrix.md`.
+
+## Not possible, and defaults that bite
+
+- **TWAP**: there is no TWAP endpoint on the exchange API (UI-only, `/fapi/v3/twap`
+  returns 404) and no MCP tool. Emulate with repeated `order_place` calls or a
+  batch of at most 5 orders; there is no scheduler.
+- **Hidden position**: not a parameter anywhere. It is only a by-product of
+  entering with `timeInForce="HIDDEN"` on a `LIMIT` order; there is no
+  `hiddenPosition` field on any endpoint.
+- **Market order slippage tolerance**: no such parameter exists in the API. The
+  equivalent of the UI feature is a `LIMIT` order with `timeInForce="IOC"` at
+  the worst price you will accept; the exchange does expose a per-symbol
+  `marketTakeBound` in `exchangeInfo` but it is not read or checked by this MCP.
+- **`workingType` defaults differ by path**: on a standalone conditional order,
+  omitting `working_type` means the exchange default last price
+  (`CONTRACT_PRICE`); on the bracket shortcut (`order_place` with
+  `take_profit_price`/`stop_loss_price`) both exit legs default to `MARK_PRICE`,
+  and one `working_type` value applies to take-profit and stop-loss together.
+  Use `strategy_place` raw legs when TP and SL need different working types.
+- **Chase order limits**: at most 5 active chase orders per trading pair, and
+  `chase_order` is only in the default `full` toolset; it is tagged `write`, so
+  it is excluded from `core` and disabled in `readonly`.

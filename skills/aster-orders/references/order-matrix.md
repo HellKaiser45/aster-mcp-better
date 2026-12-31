@@ -124,3 +124,13 @@ Driven ids supplied on every leg: `firstDrivenId`, `secondDrivenId`.
 - Spot `MARKET` requires `quantity` or `quoteOrderQty`; spot `MARKET` also takes no `timeInForce`.
 - The `order_place` TP/SL shortcut only builds fixed `TAKE_PROFIT_MARKET`/`STOP_MARKET` exits. Trailing exits (`TRAILING_STOP_MARKET` with `callbackRate`/`activationPrice`) must be placed with `strategy_place` raw sub-order legs, not with `take_profit_price`/`stop_loss_price`.
 - Batch placement (`orders=[...]`) accepts at most 5 orders per request.
+
+## Not supported, and defaults that bite
+
+| item | rule |
+|---|---|
+| TWAP | no exchange endpoint (UI-only; `/fapi/v3/twap` 404) and no MCP tool; emulate with repeated `order_place` or a batch (max 5); no scheduler |
+| hidden position | not a parameter; only a by-product of `LIMIT` with `timeInForce="HIDDEN"`; no `hiddenPosition` field anywhere |
+| market slippage tolerance | no such API parameter; use `LIMIT` with `timeInForce="IOC"` at the worst acceptable price; per-symbol `marketTakeBound` exists in `exchangeInfo` but is not read or checked by this MCP |
+| `workingType` defaults | standalone conditional order omits `working_type` -> exchange default last price (`CONTRACT_PRICE`); bracket shortcut (`take_profit_price`/`stop_loss_price`) defaults both exit legs to `MARK_PRICE` and applies one `working_type` to TP and SL together; use `strategy_place` raw legs for different working types |
+| chase order limits | at most 5 active chase orders per trading pair; `chase_order` is only in the default `full` toolset (tagged `write`, so excluded from `core` and disabled in `readonly`) |
