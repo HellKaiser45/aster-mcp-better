@@ -346,6 +346,7 @@ def test_place_strategy_order_writes_record():
                 "type": "STOP_MARKET",
                 "stopPrice": "90",
                 "quantity": "1",
+                "reduceOnly": True,
             },
         ],
         client_strategy_id="cs88",

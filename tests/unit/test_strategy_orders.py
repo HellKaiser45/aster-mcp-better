@@ -362,6 +362,7 @@ def test_place_zero_failure_code_string_is_success():
                 "type": "STOP_MARKET",
                 "stopPrice": "90",
                 "quantity": "1",
+                "reduceOnly": True,
             },
         ],
     )
@@ -392,6 +393,7 @@ def test_place_strategy_order_cardinality_validation():
             "type": "STOP_MARKET",
             "stopPrice": "90",
             "quantity": "1",
+            "reduceOnly": True,
         },
     ]
     # OTO with 2 is fine.
@@ -409,6 +411,7 @@ def test_place_strategy_order_cardinality_validation():
             "type": "TAKE_PROFIT_MARKET",
             "stopPrice": "95",
             "quantity": "1",
+            "reduceOnly": True,
         }
     ]
     with pytest.raises(ValueError):

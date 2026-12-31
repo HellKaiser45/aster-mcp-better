@@ -32,97 +32,97 @@ class ToolMeta:
 # Phase 2: 74 tools consolidated to 16 via discriminators.
 TOOL_META: Dict[str, ToolMeta] = {
     "order_place": ToolMeta(
-        short="Place a futures order; add take_profit_price/stop_loss_price for an OTOCO bracket, or orders=[...] for a batch. w=0/5, signed.",
+        short="Place futures order; take_profit_price/stop_loss_price bracket, or orders=[...] batch. w=0/5.",
         tags={"orders", "write"},
         read_only=False,
         weight=0,
     ),
     "order_modify": ToolMeta(
-        short="Amend open LIMIT futures order(s): one by id, or orders=[...] for a batch. w=1/5, signed.",
+        short="Amend open LIMIT futures order(s): one by id, or orders=[...] batch. w=1/5.",
         tags={"orders", "write"},
         read_only=False,
         weight=1,
     ),
     "order_cancel": ToolMeta(
-        short="Cancel futures/spot orders by scope ID|CLIENT_ID|LIST|SYMBOL_ALL|ALL|STRATEGY. w=1+, signed.",
+        short="Cancel futures/spot by scope ID|CLIENT_ID|LIST|SYMBOL_ALL|ALL|STRATEGY. w=1+.",
         tags={"orders", "write"},
         read_only=False,
         weight=1,
     ),
     "order_get": ToolMeta(
-        short="Get one futures or spot order (open or any) by id or client id. w=1, signed.",
+        short="Get futures/spot order (open or any) by id or client id. w=1.",
         tags={"orders", "read"},
         read_only=True,
         weight=1,
     ),
     "order_list": ToolMeta(
-        short="List orders: filter OPEN|ALL|KNOWN|MY_TRADES on futures or spot. w=0-40, signed/local.",
+        short="List orders: filter OPEN|ALL|KNOWN|MY_TRADES on futures/spot. w=0-40, local.",
         tags={"orders", "read"},
         read_only=True,
         weight=1,
     ),
     "order_status": ToolMeta(
-        short="Composite view: open orders, journal and bracket coverage for a symbol. w<=51, signed.",
+        short="Composite: open orders, journal, bracket coverage for a symbol. w<=51.",
         tags={"orders", "read"},
         read_only=True,
         weight=1,
     ),
     "strategy_place": ToolMeta(
-        short="Raw OTO/OCO/OTOCO strategy order from sub_orders. w=50, signed. Matrix: aster://ref/orders.",
+        short="Raw OTO/OCO/OTOCO from sub_orders. w=50. Matrix: aster://ref/orders.",
         tags={"strategy", "orders", "write"},
         read_only=False,
         weight=50,
     ),
     "strategy_modify": ToolMeta(
-        short="Modify a strategy order: mode UPDATE sub-orders or REPLACE a TP/SL leg price. w=50/55, signed.",
+        short="Modify strategy order: mode UPDATE sub-orders or REPLACE leg price. w=50/55.",
         tags={"strategy", "orders", "write"},
         read_only=False,
         weight=50,
     ),
     "strategy_get": ToolMeta(
-        short="Query strategy orders: filter OPEN or HISTORY (90-day lookback). w=5, signed.",
+        short="Query strategy orders: filter OPEN or HISTORY (90d). w=5.",
         tags={"strategy", "read"},
         read_only=True,
         weight=5,
     ),
     "chase_order": ToolMeta(
-        short="Chase order: mode PLACE a BBO-pegged GTX order or UPDATE an active one. w=1, signed.",
+        short="Chase order: mode PLACE BBO-pegged GTX order or UPDATE one. w=1.",
         tags={"chase", "write"},
         read_only=False,
         weight=1,
     ),
     "countdown_cancel_all": ToolMeta(
-        short="Auto-cancel all open futures orders on a symbol after ms. w=10, signed.",
+        short="Auto-cancel open futures orders on symbol after ms. w=10.",
         tags={"orders", "write"},
         read_only=False,
         weight=10,
     ),
     "spot_place": ToolMeta(
-        short="Place a spot order; MARKET may use quote_order_qty. w=1, signed. Matrix: aster://ref/orders.",
+        short="Place spot order; MARKET may use quote_order_qty. w=1. Matrix: aster://ref/orders.",
         tags={"orders", "write", "spot"},
         read_only=False,
         weight=1,
     ),
     "market_data": ToolMeta(
-        short="Public futures/spot market data: kind TICKER|BOOK|... and market FUTURES|SPOT. w=1-50.",
+        short="Public market data: kind TICKER|BOOK|..., market FUTURES|SPOT. w=1-50.",
         tags={"market", "read"},
         read_only=True,
         weight=1,
     ),
     "account_get": ToolMeta(
-        short="Read account state: view POSITIONS|BALANCE|ACCOUNT|... for futures or spot. w=1-30, signed.",
+        short="Read account: view POSITIONS|BALANCE|ACCOUNT|..., futures/spot. w=1-30.",
         tags={"account", "read"},
         read_only=True,
         weight=5,
     ),
     "account_set": ToolMeta(
-        short="Change account settings: setting SET_LEVERAGE|... or transfers. w=1-50, signed.",
+        short="Change account settings: setting SET_LEVERAGE|..., transfers. w=1-50.",
         tags={"account", "write"},
         read_only=False,
         weight=1,
     ),
     "server_info": ToolMeta(
-        short="Server metadata (kind=INFO) or futures REST reachability (kind=PING). w=0-1, local/public.",
+        short="Server metadata (kind=INFO) or futures REST reachability (kind=PING). w=0-1/local.",
         tags={"meta", "read"},
         read_only=True,
         weight=0,
@@ -353,6 +353,8 @@ def build_order_reference() -> str:
     lines.append("- Spot MARKET requires quantity or quoteOrderQty.")
     lines.append("- every strategy leg requires both firstDrivenId and secondDrivenId, each equal to one of the strategy's strategySubId values (the MCP bracket builder fills these in automatically).")
     lines.append("- strategy-leg flags (closePosition, reduceOnly) must be JSON booleans, not strings.")
+    lines.append("- a STOP_MARKET/TAKE_PROFIT_MARKET strategy leg that carries quantity must send reduceOnly=true; otherwise omit quantity and set closePosition=true (the exchange rejects it with -1102).")
+    lines.append("- strategy legs accept only the leg-field set (no stpMode/newOrderRespType/recvWindow/priceProtect); leg-level client ids use clientOrderId, not newClientOrderId.")
     lines.append("- priceProtect is rejected on strategy legs in any form; omit it.")
     lines.append("")
     return "\n".join(lines)

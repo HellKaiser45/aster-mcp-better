@@ -250,6 +250,10 @@ class _FakeClient:
         self.calls.append((strategy_id, strategy_type, sub_orders))
         return [{"strategyId": strategy_id, "failureCode": 0}]
 
+    def place_strategy_order(self, strategy_type, sub_orders, client_strategy_id=None):
+        self.calls.append((strategy_type, sub_orders, client_strategy_id))
+        return {"strategyId": 123, "clientStrategyId": client_strategy_id, "failureCode": 0}
+
 
 def test_update_strategy_order_single_leg_without_sub_id_not_auto_numbered():
     tools = AsterMCPTools(
@@ -352,3 +356,93 @@ def test_update_strategy_order_valid_leg_with_sub_id_passes_through():
     assert len(fake.calls) == 1
     _, _, sent = fake.calls[0]
     assert sent[0] == leg_in
+
+
+def test_normalize_drops_none_values():
+    legs = [
+        {
+            "symbol": "BTCUSDT",
+            "side": "SELL",
+            "type": "STOP_MARKET",
+            "stopPrice": "48000",
+            "quantity": "1",
+            "reduceOnly": None,
+            "price": None,
+        }
+    ]
+    norm = normalize_strategy_legs("OTO", legs)
+    assert "reduceOnly" not in norm[0]
+    assert "price" not in norm[0]
+    assert "null" not in json.dumps(norm)
+    assert norm[0]["securityType"] == "USDT_FUTURES"
+    assert norm[0]["strategySubId"] == "1"
+    assert normalize_strategy_legs("OTO", norm) == norm
+
+
+def _oto_legs_with_exit_reduce_only(reduce_only):
+    entry = {
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "type": "LIMIT",
+        "quantity": "0.01",
+        "price": "50000",
+        "timeInForce": "GTC",
+    }
+    exit_leg = {
+        "symbol": "BTCUSDT",
+        "side": "SELL",
+        "type": "STOP_MARKET",
+        "stopPrice": "48000",
+        "quantity": "0.01",
+        "reduceOnly": reduce_only,
+    }
+    return [entry, exit_leg]
+
+
+def test_place_strategy_order_exit_without_reduce_only_raises_no_client_call():
+    tools, fake = _make_tools_with_fake_client()
+    with pytest.raises(ValueError) as excinfo:
+        tools.place_strategy_order(
+            account_id="main",
+            strategy_type="OTO",
+            sub_orders=_oto_legs_with_exit_reduce_only(None),
+        )
+    assert "reduceOnly" in str(excinfo.value)
+    assert fake.calls == []
+
+
+def test_place_strategy_order_exit_with_reduce_only_true_sends_real_bool():
+    tools, fake = _make_tools_with_fake_client()
+    tools.place_strategy_order(
+        account_id="main",
+        strategy_type="OTO",
+        sub_orders=_oto_legs_with_exit_reduce_only(True),
+    )
+    assert len(fake.calls) == 1
+    _, sent, _ = fake.calls[0]
+    exit_leg = sent[1]
+    assert exit_leg["reduceOnly"] is True
+    assert "null" not in json.dumps(sent)
+
+
+def test_update_strategy_order_partial_stop_market_without_reduce_only_accepted():
+    tools, fake = _make_tools_with_fake_client()
+    tools.update_strategy_order(
+        account_id="main",
+        strategy_id=7,
+        strategy_type="OTO",
+        sub_orders=[
+            {
+                "strategySubId": "2",
+                "securityType": "USDT_FUTURES",
+                "symbol": "BTCUSDT",
+                "side": "SELL",
+                "type": "STOP_MARKET",
+                "stopPrice": "40000",
+                "quantity": "1",
+            }
+        ],
+    )
+    assert len(fake.calls) == 1
+    _, _, sent = fake.calls[0]
+    assert sent[0]["type"] == "STOP_MARKET"

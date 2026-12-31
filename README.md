@@ -316,6 +316,9 @@ call, naming the offending parameter and the allowed set):
   forbids `quantity`. It MAY be combined with `reduceOnly=true` (the exchange
   echoes `reduceOnly: true` on a closePosition leg).
 - `reduceOnly` is forbidden in Hedge Mode (`positionSide` `LONG` or `SHORT`).
+- A `STOP_MARKET`/`TAKE_PROFIT_MARKET` strategy leg that carries `quantity` must
+  also send `reduceOnly=true`; otherwise omit `quantity` and use
+  `closePosition=true` (the exchange rejects it with `-1102`).
 - `pegPriceType` is valid only on `LIMIT`, `STOP`, `TAKE_PROFIT` and requires
   `price="0"`.
 - `timeInForce` on `STOP_MARKET`, `TAKE_PROFIT_MARKET` and `TRAILING_STOP_MARKET`

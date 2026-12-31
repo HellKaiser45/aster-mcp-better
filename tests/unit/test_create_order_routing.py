@@ -309,6 +309,7 @@ def test_all_seven_entry_types_accepted_with_tp(order_type, extra):
         order_type=order_type,
         quantity=1,
         take_profit_price=110,
+        reduce_only=True,
         **extra,
     )
     strategy_type, legs, _ = _strategy_call(client)

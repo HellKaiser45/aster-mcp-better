@@ -176,3 +176,18 @@ def test_close_position_is_described_as_boolean():
         r"(boolean|bool).{0,160}closePosition", text, re.IGNORECASE | re.DOTALL
     )
     assert forward or backward
+
+
+def test_strategy_leg_description_states_reduce_only_and_client_order_id():
+    from aster_mcp.simple_server import _STRATEGY_SUB_ORDERS_DESCRIPTION
+
+    assert "reduceOnly" in _STRATEGY_SUB_ORDERS_DESCRIPTION
+    assert "clientOrderId" in _STRATEGY_SUB_ORDERS_DESCRIPTION
+
+
+def test_skill_states_reduce_only_requirement_for_quantity_legs():
+    text = _combined()
+    assert "reduceOnly" in text
+    assert re.search(
+        r"STOP_MARKET.{0,120}reduceOnly", text, re.IGNORECASE | re.DOTALL
+    )

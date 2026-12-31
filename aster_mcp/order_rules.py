@@ -798,9 +798,10 @@ def normalize_strategy_legs(
     mapping them to the camelCase wire names. Coerces closePosition/reduceOnly
     to real bools, uppercases the string enum fields and stringifies the
     STRING-typed scalar wire fields (e.g. an int quantity/price/strategySubId).
-    When ``assign_ids`` is True, legs without a non-empty ``strategySubId``
-    get their 1-based position as the id. Missing ``securityType`` defaults to
-    USDT_FUTURES.
+    Keys whose value is None are dropped so a null field never serializes into
+    the ``subOrderList`` wire payload. When ``assign_ids`` is True, legs without
+    a non-empty ``strategySubId`` get their 1-based position as the id. Missing
+    ``securityType`` defaults to USDT_FUTURES.
     """
     _normalize_order_type(strategy_type, STRATEGY_TYPE, param_name="strategyType")
     normalized: List[dict] = []
@@ -835,6 +836,10 @@ def normalize_strategy_legs(
                 value = out[field]
                 if not isinstance(value, (list, tuple, dict, set)):
                     out[field] = str(value)
+        # Drop None-valued keys so a caller-sent null can never serialize into
+        # the subOrderList wire payload (the local validators already ignore
+        # None via _prepare_active, so they would never catch it).
+        out = {k: v for k, v in out.items() if v is not None}
         normalized.append(out)
 
     if assign_ids:
@@ -919,6 +924,33 @@ def validate_strategy_sub_order(leg: Mapping[str, Any], strategy_type: str) -> N
         peg_allowed=PEG_PRICE_TYPE_STRATEGY,
         leg_peg=True,
     )
+    _check_strategy_leg_reduce_only(ot, active, bools)
+
+
+def _check_strategy_leg_reduce_only(
+    ot: str, active: Mapping[str, Any], bools: Mapping[str, bool]
+) -> None:
+    """Require reduceOnly on a quantity-bearing STOP_MARKET/TAKE_PROFIT_MARKET leg.
+
+    Live evidence: POST /fapi/v3/placeStrategyOrder rejects such a leg with
+    -1102 "Mandatory parameter 'reduceOnly' was not sent", burning weight 50.
+    Scoped to these two types on the PLACE path only: a bracket ENTRY leg
+    (LIMIT or MARKET) legitimately carries quantity without reduceOnly, and
+    the updateStrategyOrder (partial) path stays lenient.
+    """
+    if (
+        ot in ("STOP_MARKET", "TAKE_PROFIT_MARKET")
+        and "quantity" in active
+        and bools.get("closePosition", False) is not True
+        and "reduceOnly" not in active
+    ):
+        raise _err(
+            "reduceOnly",
+            f"a {ot} strategy leg that carries quantity must send "
+            "reduceOnly=true (exit leg), or drop quantity and set "
+            "closePosition=true for a full-position exit; the exchange "
+            "rejects this leg with -1102 otherwise",
+        )
 
 
 def validate_strategy_update_leg(

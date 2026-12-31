@@ -74,16 +74,19 @@ ChaseQuantityUnit = Literal["BASE", "QUOTE"]
 ChaseOffsetType = Literal["ABSOLUTE", "PERCENTAGE"]
 
 _STRATEGY_SUB_ORDERS_DESCRIPTION = (
-    "dicts; snake/camel keys ok; strategySubId auto 1..N; securityType "
-    "default USDT_FUTURES; OTO/OCO=2 legs, OTOCO=3. "
-    "type " + "/".join(FUTURES_ORDER_TYPES)
+    "snake/camel; strategySubId auto 1..N; securityType default USDT_FUTURES; "
+    "OTO/OCO=2, OTOCO=3; symbol,side,type needed; "
+    "firstDrivenId/secondDrivenId auto; dicts. "
+    + "/".join(FUTURES_ORDER_TYPES)
     + ";securityType " + "/".join(SECURITY_TYPE)
     + ";pegPriceType " + "/".join(PEG_PRICE_TYPE_STRATEGY)
     + ";" + "/".join(STRATEGY_TIME_IN_FORCE)
     + ";" + "/".join(DRIVEN_ON)
     + ";" + "/".join(TRIGGER)
-    + ". symbol,side,type needed. firstDrivenId/secondDrivenId auto. "
-    "aster://ref/orders"
+    + ". STOP_MARKET/TAKE_PROFIT_MARKET leg w/ quantity: reduceOnly=true, "
+    "else closePosition=true w/o quantity. "
+    "Legs: leg fields only (no stpMode/newOrderRespType/priceProtect); "
+    "clientOrderId not newClientOrderId. aster://ref/orders"
 )
 
 _MARKET_FUTURES = ("FUTURES", "SPOT")

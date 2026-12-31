@@ -98,7 +98,9 @@ Per-type mandatory fields apply to each leg too (LIMIT: `timeInForce`,
 `quantity`, `price`; MARKET: `quantity`; STOP/TAKE_PROFIT: `quantity`,
 `price`, `stopPrice`; STOP_MARKET/TAKE_PROFIT_MARKET: `stopPrice`;
 TRAILING_STOP_MARKET: `callbackRate`). See `references/order-matrix.md` for the
-full allowed-leg field set.
+full allowed-leg field set. Legs accept only the leg field set — no `stpMode`,
+`newOrderRespType`, `priceProtect` or `recvWindow` — and a leg's client id is
+`clientOrderId`, not `newClientOrderId`.
 
 ### Trigger wiring (verified against the live API)
 
@@ -127,7 +129,11 @@ full allowed-leg field set.
   doc parameter tables claim the pair is forbidden; that table is wrong. The
   real rule is error `-4138` when close-position semantics are violated.
 - `priceProtect` cannot be sent on a strategy leg at all (boolean or string
-  returns `-1102`); omit it. Standalone `STOP_MARKET`/`TAKE_PROFIT_MARKET`
+  returns `-1102`); omit it.
+- A `STOP_MARKET`/`TAKE_PROFIT_MARKET` strategy leg that carries `quantity`
+  needs `reduceOnly: true`; otherwise the exchange rejects it with `-1102`
+  Mandatory parameter 'reduceOnly'. Full-position exits use
+  `closePosition: true` with no `quantity`. Standalone `STOP_MARKET`/`TAKE_PROFIT_MARKET`
   orders placed through `order_place` do accept `priceProtect`.
 - `strategySubId` must be a string, not an int (`-1102` otherwise).
 - `callbackRate` bounds are endpoint-scoped: `0.1`–`5.0` on the single-order

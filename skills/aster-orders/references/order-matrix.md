@@ -75,6 +75,10 @@ Each leg also needs BOTH `firstDrivenId` and `secondDrivenId`, each equal to one
 
 Allowed leg fields: activationPrice, callbackRate, clientOrderId, closePosition, firstDrivenId, firstDrivenOn, firstTrigger, pegPriceType, positionSide, price, quantity, reduceOnly, secondDrivenId, secondDrivenOn, secondTrigger, securityType, side, stopPrice, strategySubId, symbol, timeInForce, type, workingType.
 
+The leg schema is not the `/fapi/v3/order` schema: it has no `stpMode`,
+`newOrderRespType` or `priceProtect` (nor `recvWindow`), and a leg's client id
+field is `clientOrderId`, not `newClientOrderId`.
+
 Per-type mandatory fields on a leg:
 
 | leg type | mandatory |
@@ -111,5 +115,6 @@ Driven ids supplied on every leg: `firstDrivenId`, `secondDrivenId`.
 - `pegPriceType` only on `LIMIT`/`STOP`/`TAKE_PROFIT` and requires `price=0`; order level uses the short set, strategy legs use the wider set.
 - `timeInForce` on `STOP_MARKET`/`TAKE_PROFIT_MARKET`/`TRAILING_STOP_MARKET` must be `GTC`.
 - `STOP_MARKET`/`TAKE_PROFIT_MARKET` require `quantity` unless `closePosition=true`.
+- A `STOP_MARKET`/`TAKE_PROFIT_MARKET` strategy leg that carries `quantity` must also send `reduceOnly=true`; otherwise the exchange rejects it with `-1102` Mandatory parameter 'reduceOnly'. Full-position exits use `closePosition=true` and omit `quantity`.
 - `priceProtect` is not allowed on strategy legs at all; standalone conditional orders accept it.
 - Spot `MARKET` requires `quantity` or `quoteOrderQty`.

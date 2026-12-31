@@ -854,3 +854,39 @@ def test_update_leg_rejects_unknown_field_and_cross_rule_violation():
     with pytest.raises(OrderSpecError) as excinfo:
         validate_strategy_update_leg(leg, "OTO")
     assert "closePosition" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# 16. Quantity-bearing conditional strategy legs require reduceOnly (live -1102)
+# ---------------------------------------------------------------------------
+
+
+def test_stop_market_leg_with_quantity_and_no_reduce_only_rejected():
+    leg = _leg(2, "STOP_MARKET", quantity="1")
+    with pytest.raises(OrderSpecError) as excinfo:
+        validate_strategy_sub_order(leg, "OTO")
+    msg = str(excinfo.value)
+    assert "reduceOnly" in msg
+    assert "closePosition" in msg
+    assert "quantity" in msg
+
+
+def test_take_profit_market_leg_with_quantity_and_reduce_only_valid():
+    leg = _leg(2, "TAKE_PROFIT_MARKET", quantity="1", reduceOnly=True)
+    validate_strategy_sub_order(leg, "OTO")
+
+
+def test_stop_market_leg_close_position_without_quantity_valid():
+    leg = _leg(2, "STOP_MARKET", closePosition=True)
+    validate_strategy_sub_order(leg, "OTO")
+
+
+@pytest.mark.parametrize("order_type", ("LIMIT", "MARKET"))
+def test_entry_leg_quantity_without_reduce_only_still_valid(order_type):
+    leg = _leg(1, order_type)
+    validate_strategy_sub_order(leg, "OTO")
+
+
+def test_update_leg_stop_market_quantity_without_reduce_only_accepted():
+    leg = _leg(2, "STOP_MARKET", quantity="1")
+    validate_strategy_update_leg(leg, "OTO")

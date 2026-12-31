@@ -110,6 +110,26 @@ def test_strategy_place_advertises_strategy_enums(tool_schemas):
         assert value in sub_orders_desc, value
 
 
+def test_strategy_place_sub_orders_description_keeps_guidance(tool_schemas):
+    props = _props(tool_schemas, "strategy_place")
+    desc = props["sub_orders"]["description"]
+    for token in (
+        "aster://ref/orders",
+        "reduceOnly",
+        "closePosition",
+        "clientOrderId",
+        "securityType",
+        "firstDrivenId",
+        "secondDrivenId",
+        "snake/camel",
+        "USDT_FUTURES",
+        "OTO",
+        "OCO",
+        "OTOCO",
+    ):
+        assert token in desc, token
+
+
 def test_strategy_modify_and_get_advertise_strategy_type(tool_schemas):
     for name in ("strategy_modify", "strategy_get"):
         props = _props(tool_schemas, name)
