@@ -32,31 +32,31 @@ class ToolMeta:
 # Phase 2: 74 tools consolidated to 16 via discriminators.
 TOOL_META: Dict[str, ToolMeta] = {
     "order_place": ToolMeta(
-        short="Place futures order; take_profit_price/stop_loss_price bracket, or orders=[...] batch. w=0/5.",
+        short="Place futures order; take_profit_price/stop_loss_price fixed-exit bracket (trailing exits: use strategy_place raw legs), or orders=[...] batch max 5. w=0/5.",
         tags={"orders", "write"},
         read_only=False,
         weight=0,
     ),
     "order_modify": ToolMeta(
-        short="Amend open LIMIT futures order(s): one by id, or orders=[...] batch. w=1/5.",
+        short="Amend open LIMIT futures order(s): one or orders=[...] batch. w=1/5.",
         tags={"orders", "write"},
         read_only=False,
         weight=1,
     ),
     "order_cancel": ToolMeta(
-        short="Cancel futures/spot by scope ID|CLIENT_ID|LIST|SYMBOL_ALL|ALL|STRATEGY. w=1+.",
+        short="Cancel futures/spot: scope ID|CLIENT_ID|LIST|SYMBOL_ALL|ALL|STRATEGY. w=1+.",
         tags={"orders", "write"},
         read_only=False,
         weight=1,
     ),
     "order_get": ToolMeta(
-        short="Get futures/spot order (open or any) by id or client id. w=1.",
+        short="Get futures/spot order (open/any) by id or client id. w=1.",
         tags={"orders", "read"},
         read_only=True,
         weight=1,
     ),
     "order_list": ToolMeta(
-        short="List orders: filter OPEN|ALL|KNOWN|MY_TRADES on futures/spot. w=0-40, local.",
+        short="List orders: filter OPEN|ALL|KNOWN|MY_TRADES, futures/spot. w=0-40/local.",
         tags={"orders", "read"},
         read_only=True,
         weight=1,
@@ -74,7 +74,7 @@ TOOL_META: Dict[str, ToolMeta] = {
         weight=50,
     ),
     "strategy_modify": ToolMeta(
-        short="Modify strategy order: mode UPDATE sub-orders or REPLACE leg price. w=50/55.",
+        short="Modify strategy: mode UPDATE sub-orders or REPLACE leg price. w=50/55.",
         tags={"strategy", "orders", "write"},
         read_only=False,
         weight=50,
@@ -86,7 +86,7 @@ TOOL_META: Dict[str, ToolMeta] = {
         weight=5,
     ),
     "chase_order": ToolMeta(
-        short="Chase order: mode PLACE BBO-pegged GTX order or UPDATE one. w=1.",
+        short="Chase order: mode PLACE BBO-pegged GTX or UPDATE. w=1.",
         tags={"chase", "write"},
         read_only=False,
         weight=1,
@@ -110,19 +110,19 @@ TOOL_META: Dict[str, ToolMeta] = {
         weight=1,
     ),
     "account_get": ToolMeta(
-        short="Read account: view POSITIONS|BALANCE|ACCOUNT|..., futures/spot. w=1-30.",
+        short="Read account: view POSITIONS|BALANCE|..., futures/spot. w=1-30.",
         tags={"account", "read"},
         read_only=True,
         weight=5,
     ),
     "account_set": ToolMeta(
-        short="Change account settings: setting SET_LEVERAGE|..., transfers. w=1-50.",
+        short="Change settings: setting SET_LEVERAGE|..., transfers. w=1-50.",
         tags={"account", "write"},
         read_only=False,
         weight=1,
     ),
     "server_info": ToolMeta(
-        short="Server metadata (kind=INFO) or futures REST reachability (kind=PING). w=0-1/local.",
+        short="Server metadata (INFO) or futures REST ping (PING). w=0-1/local.",
         tags={"meta", "read"},
         read_only=True,
         weight=0,
@@ -215,7 +215,7 @@ GOTCHAS: Dict[Tuple[str, Optional[str]], str] = {
     ("order_list", "SPOT/MY_TRADES"): "Gotcha: weight 5; default window is the last 7 days.",
     ("order_status", None): "Gotcha: the API cannot enumerate strategy orders, so brackets are resolved only from journal records; unjournaled brackets appear as orphan_legs only when exit-like open orders are visible.",
     # chase / spot / countdown
-    ("chase_order", "PLACE"): "Gotcha: inspect it through strategy_get with filter=OPEN or chase_order mode=UPDATE; client_strategy_id max 28 chars.",
+    ("chase_order", "PLACE"): "Gotcha: strategy_get/order_cancel reject the CHASE strategy type; the chase strategyId/clientStrategyId is recorded in the journal (order_list filter=KNOWN) and cancelled via order_cancel(order_id=<leg order id>); client_strategy_id max 28 chars.",
     ("chase_order", "UPDATE"): "Gotcha: check failureCode/updateStatus because HTTP 200 may carry FAIL.",
     ("spot_place", None): "Gotcha: MARKET buys may use quote_order_qty instead of quantity; LIMIT requires time_in_force; MARKET must omit it; FOK is rejected on spot with -1115 INVALID_TIF.",
     ("countdown_cancel_all", None): "Gotcha: heartbeat the endpoint to keep the timer alive; weight 10.",

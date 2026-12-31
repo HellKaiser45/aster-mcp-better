@@ -50,8 +50,12 @@ def _props(tool_schemas, name):
 
 def _enum_values(prop):
     values = set(prop.get("enum", []))
+    if "const" in prop:
+        values.add(prop["const"])
     for sub in prop.get("anyOf", []):
         values.update(sub.get("enum", []))
+        if "const" in sub:
+            values.add(sub["const"])
     return values
 
 
@@ -79,7 +83,7 @@ def test_order_place_advertises_futures_enums(tool_schemas):
 
 def test_order_place_preserves_defaults(tool_schemas):
     props = _props(tool_schemas, "order_place")
-    assert props["time_in_force"]["default"] == "GTC"
+    assert props["time_in_force"]["default"] is None
     assert props["reduce_only"]["default"] is False
     assert props["close_position"]["default"] is False
     assert props["security_type"]["default"] == "USDT_FUTURES"
@@ -141,12 +145,20 @@ def test_chase_order_advertises_enums(tool_schemas):
     assert _enum_values(props["side"]) == set(SIDES)
     assert _enum_values(props["quantity_unit"]) == {"BASE", "QUOTE"}
     assert _enum_values(props["position_side"]) == set(POSITION_SIDE)
-    assert _enum_values(props["chase_offset_type"]) == {"ABSOLUTE", "PERCENTAGE"}
-    assert _enum_values(props["max_chase_offset_type"]) == {
-        "ABSOLUTE",
-        "PERCENTAGE",
-    }
+    assert _enum_values(props["chase_offset_type"]) == {"ABSOLUTE"}
+    assert _enum_values(props["max_chase_offset_type"]) == {"ABSOLUTE", "PERCENTAGE"}
     assert _enum_values(props["time_in_force"]) == set(TIME_IN_FORCE)
+
+
+def test_chase_offset_type_enums_are_field_specific(tool_schemas):
+    props = _props(tool_schemas, "chase_order")
+    assert _enum_values(props["chase_offset_type"]) == {"ABSOLUTE"}
+    max_prop = props["max_chase_offset_type"]
+    assert _enum_values(max_prop) == {"ABSOLUTE", "PERCENTAGE"}
+    enum_vals = set()
+    for sub in max_prop.get("anyOf", [max_prop]):
+        enum_vals.update(sub.get("enum", []))
+    assert enum_vals == {"ABSOLUTE", "PERCENTAGE"}
 
 
 def test_account_set_advertises_stp_mode(tool_schemas):

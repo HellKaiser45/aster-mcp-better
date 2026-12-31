@@ -19,6 +19,8 @@ from .order_rules import (
     SECURITY_TYPE,
     OrderSpecError,
     normalize_strategy_legs,
+    validate_chase_offset_type,
+    validate_max_chase_offset_type,
     validate_strategy_order,
     validate_strategy_update_leg,
     wire_strategy_triggers,
@@ -181,7 +183,14 @@ def _build_bracket_legs(
     if position_side:
         entry_leg["positionSide"] = position_side.upper()
     if entry_u != "MARKET":
-        entry_leg["timeInForce"] = time_in_force.upper()
+        entry_leg["timeInForce"] = (time_in_force or "GTC").upper()
+    if working_type and entry_u in (
+        "STOP",
+        "STOP_MARKET",
+        "TAKE_PROFIT",
+        "TAKE_PROFIT_MARKET",
+    ):
+        entry_leg["workingType"] = working_type.upper()
     if price is not None:
         entry_leg["price"] = str(price)
     if stop_price is not None:
@@ -766,7 +775,7 @@ class AsterMCPTools:
         quantity: Optional[float] = None,
         price: Optional[float] = None,
         stop_price: Optional[float] = None,
-        time_in_force: str = "GTC",
+        time_in_force: Optional[str] = None,
         reduce_only: bool = False,
         close_position: bool = False,
         working_type: Optional[str] = None,
@@ -827,6 +836,13 @@ class AsterMCPTools:
         side_u = side.upper()
         entry_u = order_type.upper()
         security_u = security_type.upper()
+        if entry_u in ("LIMIT", "STOP", "TAKE_PROFIT") and time_in_force is None:
+            time_in_force = "GTC"
+        if entry_u == "MARKET" and time_in_force is not None:
+            raise ValueError(
+                "timeInForce: market orders take no timeInForce; "
+                "omit timeInForce for MARKET"
+            )
         if security_u not in SECURITY_TYPE:
             raise ValueError(
                 f"security_type must be one of {', '.join(SECURITY_TYPE)}; "
@@ -1248,6 +1264,7 @@ class AsterMCPTools:
             bracket_records.append(entry)
 
         cancel_records = [e for e in entries if e.get("kind") == "cancel"]
+        chase_records = [e for e in entries if e.get("kind") == "chase"]
 
         max_resolve = 10
         truncated = len(bracket_records) > max_resolve
@@ -1466,6 +1483,7 @@ class AsterMCPTools:
             "open_orders_source": "exchange",
             "open_orders_error": open_error,
             "brackets": brackets,
+            "chases": chase_records,
             "journal_entry_count": len(entries),
             "resolution_cap": max_resolve,
             "truncated": truncated,
@@ -1512,6 +1530,11 @@ class AsterMCPTools:
     # ---------- Batch orders ----------
     def place_batch_orders(self, account_id: str, orders: List[Dict[str, Any]]) -> Any:
         """Place multiple futures orders in one request"""
+        if len(orders) > 5:
+            raise ValueError(
+                f"orders: batchOrders accepts at most 5 orders per request; "
+                f"received {len(orders)}"
+            )
         norm = [
             {**o, "symbol": _norm_symbol(o["symbol"])} if "symbol" in o else o
             for o in orders
@@ -1862,9 +1885,16 @@ class AsterMCPTools:
         time_in_force: Optional[str] = None,
         client_strategy_id: Optional[str] = None,
     ) -> Any:
-        """Place a chase order"""
+        """Place a chase order and journal its strategyId/clientStrategyId."""
         s = _norm_symbol(symbol)
-        return self._get_client(account_id).place_chase_order(
+        try:
+            validate_chase_offset_type("chase_offset_type", chase_offset_type)
+            validate_max_chase_offset_type(
+                "max_chase_offset_type", max_chase_offset_type
+            )
+        except OrderSpecError as exc:
+            raise ValueError(str(exc)) from exc
+        response = self._get_client(account_id).place_chase_order(
             symbol=s,
             side=side.upper(),
             quantity=quantity,
@@ -1878,6 +1908,26 @@ class AsterMCPTools:
             time_in_force=time_in_force,
             client_strategy_id=client_strategy_id,
         )
+        resp = _first_dict(response)
+        self._journal_safe(
+            {
+                "account_id": account_id,
+                "symbol": s,
+                "kind": "chase",
+                "side": side.upper(),
+                "order_type": "CHASE",
+                "quantity": quantity,
+                "reduce_only": reduce_only,
+                "time_in_force": time_in_force,
+                "position_side": position_side,
+                "strategy_type": "CHASE",
+                "strategy_id": resp.get("strategyId"),
+                "client_strategy_id": resp.get("clientStrategyId")
+                or client_strategy_id,
+                "status": resp.get("strategyStatus") or resp.get("status"),
+            }
+        )
+        return response
 
     def update_chase_order(
         self,

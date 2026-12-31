@@ -17,8 +17,8 @@ module wins.
 - `order_place` is the default. Plain call = one order on `/fapi/v3/order`.
   Add `take_profit_price` and/or `stop_loss_price` and it routes to the
   strategy endpoint as a bracket (one -> OTO, both -> OTOCO). Pass
-  `orders=[...]` for a batch. Exit legs default to `closePosition=true`
-  unless you pass `exit_quantity`.
+  `orders=[...]` for a batch (max 5 orders per request). Exit legs default to
+  `closePosition=true` unless you pass `exit_quantity`.
 - `strategy_place` only when you need raw control of OTO/OCO/OTOCO legs
   (`strategy_type`, `sub_orders`). Prefer `order_place` for ordinary brackets.
 - `strategy_get` reads strategy orders back (`filter=OPEN` or `HISTORY`,
@@ -31,7 +31,10 @@ module wins.
 - `order_modify` amends open orders in place — LIMIT orders only; it resets
   time priority. It cannot amend conditional orders; use `strategy_modify`
   for a bracket exit leg.
-- `chase_order` places/updates a BBO-pegged GTX order.
+- `chase_order` places/updates a BBO-pegged GTX order. The journal records its
+  `strategyId`/`clientStrategyId`; inspect it with `order_list` filter=KNOWN and
+  cancel via `order_cancel(order_id=<leg order id>)` because `strategy_get` and
+  `order_cancel` do not accept `CHASE`.
 - `spot_place` handles spot orders (a separate endpoint and rule set).
 - `order_get` / `order_list` read individual or listed futures/spot orders.
 
@@ -57,6 +60,8 @@ Full allowed-parameter sets per type are in `references/order-matrix.md`.
 Futures and spot accept `GTC`, `IOC`, `GTX`, `HIDDEN`. There is no `FOK` and
 no `GTD`; spot rejects FOK with `-1115 INVALID_TIF` even though a doc table
 lists it. Strategy legs accept only `GTC`, `GTX`, `HIDDEN` (no `IOC`).
+`MARKET` takes no `timeInForce` on either futures or spot (omit it).
+`HIDDEN` is valid only on `LIMIT` (and `STOP`/`TAKE_PROFIT`) on futures.
 `STOP_MARKET`, `TAKE_PROFIT_MARKET` and `TRAILING_STOP_MARKET` accept only
 `GTC` if `timeInForce` is sent at all.
 
@@ -74,7 +79,11 @@ get them.
 `order_place` with one TP/SL price builds an OTO (2 legs); with both it builds
 an OTOCO (3 legs). Exit legs are `closePosition=true` by default, or
 `quantity` + `reduceOnly=true` when `exit_quantity` is supplied. A bracket
-rejects `price_protect=true`.
+rejects `price_protect=true`. The shortcut only builds fixed
+`TAKE_PROFIT_MARKET`/`STOP_MARKET` exits; a trailing exit
+(`TRAILING_STOP_MARKET` with `callbackRate`/`activationPrice`) cannot be
+expressed with `take_profit_price`/`stop_loss_price` and must be placed with
+`strategy_place` raw sub-order legs.
 
 ## Strategy orders (OTO / OCO / OTOCO)
 
@@ -97,7 +106,9 @@ camelCase and snake_case keys are accepted. `securityType` is `USDT_FUTURES`,
 Per-type mandatory fields apply to each leg too (LIMIT: `timeInForce`,
 `quantity`, `price`; MARKET: `quantity`; STOP/TAKE_PROFIT: `quantity`,
 `price`, `stopPrice`; STOP_MARKET/TAKE_PROFIT_MARKET: `stopPrice`;
-TRAILING_STOP_MARKET: `callbackRate`). See `references/order-matrix.md` for the
+TRAILING_STOP_MARKET: `callbackRate`). A conditional entry leg
+(STOP/STOP_MARKET/TAKE_PROFIT/TAKE_PROFIT_MARKET) accepts `workingType`; a
+`LIMIT`/`MARKET` entry rejects it. See `references/order-matrix.md` for the
 full allowed-leg field set. Legs accept only the leg field set — no `stpMode`,
 `newOrderRespType`, `priceProtect` or `recvWindow` — and a leg's client id is
 `clientOrderId`, not `newClientOrderId`.

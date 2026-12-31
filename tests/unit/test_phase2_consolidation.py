@@ -493,8 +493,8 @@ def test_order_place_forwards_all_27_optional_params(monkeypatch):
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("max_chase_offset_type", "PERCENTAGE"),
-        ("chase_offset_type", "PERCENTAGE"),
+        ("max_chase_offset_type", "ABSOLUTE"),
+        ("chase_offset_type", "ABSOLUTE"),
         ("time_in_force", "GTC"),
         ("reduce_only", True),
         ("position_side", "LONG"),

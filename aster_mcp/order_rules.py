@@ -132,6 +132,13 @@ PEG_PRICE_TYPE_STRATEGY: Tuple[str, ...] = (
 
 STRATEGY_TYPE: Tuple[str, ...] = ("OTO", "OCO", "OTOCO")
 
+# chaseOffsetType: only ABSOLUTE is implemented by the exchange; PERCENTAGE is
+# a valid value but is not yet implemented for chaseOffset and returns
+# UNSUPPORTED_OPERATION.
+CHASE_OFFSET_TYPES: Tuple[str, ...] = ("ABSOLUTE",)
+# maxChaseOffsetType supports both ABSOLUTE and PERCENTAGE.
+MAX_CHASE_OFFSET_TYPES: Tuple[str, ...] = ("ABSOLUTE", "PERCENTAGE")
+
 # Strategy sub-order trigger fields.
 DRIVEN_ON: Tuple[str, ...] = (
     "NEW",
@@ -445,6 +452,22 @@ def _check_enum(param: str, value: Any, allowed: Iterable[str]) -> None:
         )
 
 
+def validate_chase_offset_type(
+    param: str, value: Any, allowed: Iterable[str] = CHASE_OFFSET_TYPES
+) -> None:
+    """Validate a chase offset-type parameter (ABSOLUTE only for chaseOffsetType)."""
+    if value is None:
+        return
+    _check_enum(param, value, allowed)
+
+
+def validate_max_chase_offset_type(param: str, value: Any) -> None:
+    """Validate maxChaseOffsetType (ABSOLUTE or PERCENTAGE)."""
+    if value is None:
+        return
+    _check_enum(param, value, MAX_CHASE_OFFSET_TYPES)
+
+
 def _parse_bool(param: str, value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -564,6 +587,12 @@ def _cross_rules(
                 ("0",),
             )
 
+    if order_type == "MARKET" and "timeInForce" in active:
+        raise _err(
+            "timeInForce",
+            "market orders take no timeInForce; omit timeInForce for MARKET",
+        )
+
     if "timeInForce" in active and order_type in (
         "STOP_MARKET",
         "TAKE_PROFIT_MARKET",
@@ -619,6 +648,12 @@ def validate_futures_order(
     active = _prepare_active(params)
     spec = FUTURES_TYPE_SPECS[ot]
     allowed = spec["allowed"]
+
+    if ot == "MARKET" and "timeInForce" in active:
+        raise _err(
+            "timeInForce",
+            "market orders take no timeInForce; omit timeInForce for MARKET",
+        )
 
     _check_allowed(active, allowed, f"futures order type {ot}")
 
@@ -1092,6 +1127,12 @@ def validate_spot_order(order_type: str, params: Mapping[str, Any]) -> None:
     active = _prepare_active(params)
     spec = SPOT_TYPE_SPECS[ot]
     allowed = spec["allowed"]
+
+    if ot == "MARKET" and "timeInForce" in active:
+        raise _err(
+            "timeInForce",
+            "market orders take no timeInForce; omit timeInForce for MARKET",
+        )
 
     _check_allowed(active, allowed, f"spot order type {ot}")
 

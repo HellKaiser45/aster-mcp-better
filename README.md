@@ -279,7 +279,7 @@ Full parameters and integration details: [Aster-MCP External Integration Guide](
 | Place a market or conditional (STOP / TAKE_PROFIT / trailing) order | `order_place` with the matching `order_type` |
 | Place a BBO-pegged order | `order_place` with `peg_price_type` and `price="0"` |
 | Place a chase order | `chase_order` with `mode=PLACE` |
-| Place a batch of up to 5 orders | `order_place` with `orders=[...]` |
+| Place a batch of up to 5 orders (max 5 per request) | `order_place` with `orders=[...]` |
 | List or query orders / trades | `order_list` with `filter=OPEN|ALL|KNOWN|MY_TRADES` and `market` |
 
 ## Order options
@@ -323,6 +323,11 @@ call, naming the offending parameter and the allowed set):
   `price="0"`.
 - `timeInForce` on `STOP_MARKET`, `TAKE_PROFIT_MARKET` and `TRAILING_STOP_MARKET`
   must be `GTC`.
+- `MARKET` takes no `timeInForce` on futures or spot (omit it); `HIDDEN` is
+  valid only on `LIMIT` (and `STOP`/`TAKE_PROFIT`) on futures.
+- A conditional entry leg (`STOP`/`STOP_MARKET`/`TAKE_PROFIT`/`TAKE_PROFIT_MARKET`)
+  accepts `workingType` (forwarded when `working_type` is passed to `order_place`);
+  a `LIMIT`/`MARKET` entry rejects it.
 - `newClientOrderId` must match `^[\.A-Z\:/a-z0-9_-]{1,36}$`.
 
 ### Enums
@@ -416,6 +421,10 @@ Limitations of the bracket path:
   A 3-leg OTOCO and a 2-leg OTO were verified live to place WORKING (entry NEW
   with a real orderId, exits PENDING with orderId 0); cancelling the entry's
   orderId cancels the whole strategy (`strategyOpenOrder` then returns `-2013`).
+- The bracket shortcut only builds fixed `TAKE_PROFIT_MARKET`/`STOP_MARKET`
+  exits. A trailing exit (`TRAILING_STOP_MARKET` with `callbackRate`/`activationPrice`)
+  cannot be expressed through `take_profit_price`/`stop_loss_price`; place it
+  with `strategy_place` raw sub-order legs.
 - `dry_run=true` on the bracket path returns the request plan and sends nothing, but
   note that `cancel_orders` and `replace_strategy_legs` with `dry_run=true` still
   perform the read query needed to resolve leg ids before showing the plan.
@@ -439,7 +448,10 @@ This server therefore keeps a local append-only JSONL journal of the orders it p
   and `cancel_orders` resolve brackets from these journal records; an unjournaled
   bracket cannot be looked up by the API (it shows up only as `orphan_legs` when
   exit-like open orders are visible). `list_known_orders` reads the journal with no
-  exchange call.
+  exchange call. Chase orders are journaled too (`kind=chase`): their
+  `strategyId`/`clientStrategyId` is the only handle for inspecting them, and
+  cancellation is done with `order_cancel(order_id=<leg order id>)` because
+  `strategy_get`/`order_cancel` do not accept `CHASE`.
 
 ## Testnet probe: `scripts/probe_order_matrix.py`
 

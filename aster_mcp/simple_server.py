@@ -71,7 +71,8 @@ PegPriceType = Literal[PEG_PRICE_TYPE]
 NewOrderRespType = Literal[NEW_ORDER_RESP_TYPE]
 StrategyType = Literal[STRATEGY_TYPE]
 ChaseQuantityUnit = Literal["BASE", "QUOTE"]
-ChaseOffsetType = Literal["ABSOLUTE", "PERCENTAGE"]
+ChaseOffsetType = Literal["ABSOLUTE"]
+MaxChaseOffsetType = Literal["ABSOLUTE", "PERCENTAGE"]
 
 _STRATEGY_SUB_ORDERS_DESCRIPTION = (
     "snake/camel; strategySubId auto 1..N; securityType default USDT_FUTURES; "
@@ -208,7 +209,7 @@ class SimpleAsterMCPServer:
             quantity: Optional[float] = None,
             price: Optional[float] = None,
             stop_price: Optional[float] = None,
-            time_in_force: TimeInForce = "GTC",
+            time_in_force: Optional[TimeInForce] = None,
             reduce_only: bool = False,
             close_position: bool = False,
             working_type: Optional[WorkingType] = None,
@@ -229,7 +230,10 @@ class SimpleAsterMCPServer:
             recv_window: Optional[int] = None,
             nonce_window: Optional[int] = None,
             preflight: bool = True,
-            orders: Optional[List[Dict[str, Any]]] = None,
+            orders: Annotated[
+                Optional[List[Dict[str, Any]]],
+                Field(description="batch; max 5 orders per request"),
+            ] = None,
         ) -> Any:
             """Place a futures order (optional TP/SL bracket) or a batch of orders."""
             if orders is not None:
@@ -651,7 +655,7 @@ class SimpleAsterMCPServer:
             chase_offset: Optional[float] = None,
             chase_offset_type: Optional[ChaseOffsetType] = None,
             max_chase_offset: Optional[float] = None,
-            max_chase_offset_type: Optional[ChaseOffsetType] = None,
+            max_chase_offset_type: Optional[MaxChaseOffsetType] = None,
             time_in_force: Optional[TimeInForce] = None,
             client_strategy_id: Optional[str] = None,
             strategy_id: Optional[int] = None,

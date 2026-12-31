@@ -33,6 +33,11 @@ _MAX_ATTEMPTS = 3
 _RETRY_BASE_DELAY = 0.5
 _RETRY_MAX_DELAY = 2.0
 
+# Sentinel so an omitted time_in_force defaults GTC for LIMIT/STOP/TAKE_PROFIT
+# while an explicitly supplied value (including on MARKET) is forwarded to
+# the validator instead of being silently dropped.
+_TIF_UNSET = object()
+
 
 def _retry_delay(attempt: int, resp: Any) -> float:
     headers = getattr(resp, "headers", None) or {}
@@ -59,7 +64,7 @@ def build_create_order_params(
     quantity: Optional[float] = None,
     price: Optional[float] = None,
     stop_price: Optional[float] = None,
-    time_in_force: str = "GTC",
+    time_in_force: Any = _TIF_UNSET,
     reduce_only: bool = False,
     new_client_order_id: Optional[str] = None,
     recv_window: Optional[int] = None,
@@ -84,7 +89,10 @@ def build_create_order_params(
     if position_side:
         params["positionSide"] = position_side.upper()
 
-    if ot in ("LIMIT", "STOP", "TAKE_PROFIT"):
+    if time_in_force is _TIF_UNSET:
+        if ot in ("LIMIT", "STOP", "TAKE_PROFIT"):
+            params["timeInForce"] = "GTC"
+    elif time_in_force is not None:
         params["timeInForce"] = time_in_force
 
     if close_position:
@@ -381,7 +389,7 @@ class AsterClientV3:
         quantity: Optional[float] = None,
         price: Optional[float] = None,
         stop_price: Optional[float] = None,
-        time_in_force: str = "GTC",
+        time_in_force: Any = _TIF_UNSET,
         reduce_only: bool = False,
         new_client_order_id: Optional[str] = None,
         recv_window: Optional[int] = None,
@@ -427,7 +435,7 @@ class AsterClientV3:
         quantity: Optional[float] = None,
         price: Optional[float] = None,
         stop_price: Optional[float] = None,
-        time_in_force: str = "GTC",
+        time_in_force: Any = _TIF_UNSET,
         reduce_only: bool = False,
         new_client_order_id: Optional[str] = None,
         recv_window: Optional[int] = None,
@@ -598,6 +606,11 @@ class AsterClientV3:
 
     # ---------- batch orders ----------
     def place_batch_orders(self, orders: List[Dict[str, Any]]) -> Any:
+        if len(orders) > 5:
+            raise ValueError(
+                f"orders: batchOrders accepts at most 5 orders per request; "
+                f"received {len(orders)}"
+            )
         validated: List[Dict[str, Any]] = []
         for order in orders:
             ot = order.get("type") if isinstance(order, dict) else None

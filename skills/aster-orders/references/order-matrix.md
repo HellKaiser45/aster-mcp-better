@@ -50,6 +50,8 @@ Spot `MARKET` requires either `quantity` or `quoteOrderQty` (one-of).
 | pegPriceType (strategy leg) | COUNTERPARTY_1, COUNTERPARTY_3, COUNTERPARTY_5, COUNTERPARTY_10, COUNTERPARTY_20, QUEUE_1, QUEUE_3, QUEUE_5, QUEUE_10, QUEUE_20 |
 | securityType (strategy leg) | USDT_FUTURES, COIN_FUTURES, OPTIONS |
 | strategyType | OTO, OCO, OTOCO |
+| chaseOffsetType | ABSOLUTE |
+| maxChaseOffsetType | ABSOLUTE, PERCENTAGE |
 | firstDrivenOn/secondDrivenOn | NEW, PARTIALLY_FILLED_OR_FILLED, FILLED, CANCELED, REPLACED, STOPPED, REJECTED, EXPIRED |
 | firstTrigger/secondTrigger | PLACE_ORDER, CANCEL_ORDER |
 | selfTradingProtectionMode (spot) | 1, 2, 4, 8 |
@@ -114,7 +116,11 @@ Driven ids supplied on every leg: `firstDrivenId`, `secondDrivenId`.
 - `reduceOnly` is forbidden in hedge mode (`positionSide` `LONG` or `SHORT`).
 - `pegPriceType` only on `LIMIT`/`STOP`/`TAKE_PROFIT` and requires `price=0`; order level uses the short set, strategy legs use the wider set.
 - `timeInForce` on `STOP_MARKET`/`TAKE_PROFIT_MARKET`/`TRAILING_STOP_MARKET` must be `GTC`.
+- `MARKET` takes no `timeInForce` (futures and spot); `HIDDEN` is valid only on `LIMIT` (and `STOP`/`TAKE_PROFIT`) on futures.
+- `workingType` is accepted on conditional entries (`STOP`/`STOP_MARKET`/`TAKE_PROFIT`/`TAKE_PROFIT_MARKET`) and rejected on `LIMIT`/`MARKET`.
 - `STOP_MARKET`/`TAKE_PROFIT_MARKET` require `quantity` unless `closePosition=true`.
 - A `STOP_MARKET`/`TAKE_PROFIT_MARKET` strategy leg that carries `quantity` must also send `reduceOnly=true`; otherwise the exchange rejects it with `-1102` Mandatory parameter 'reduceOnly'. Full-position exits use `closePosition=true` and omit `quantity`.
 - `priceProtect` is not allowed on strategy legs at all; standalone conditional orders accept it.
-- Spot `MARKET` requires `quantity` or `quoteOrderQty`.
+- Spot `MARKET` requires `quantity` or `quoteOrderQty`; spot `MARKET` also takes no `timeInForce`.
+- The `order_place` TP/SL shortcut only builds fixed `TAKE_PROFIT_MARKET`/`STOP_MARKET` exits. Trailing exits (`TRAILING_STOP_MARKET` with `callbackRate`/`activationPrice`) must be placed with `strategy_place` raw sub-order legs, not with `take_profit_price`/`stop_loss_price`.
+- Batch placement (`orders=[...]`) accepts at most 5 orders per request.
